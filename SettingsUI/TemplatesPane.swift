@@ -27,19 +27,19 @@ struct TemplatesPane: View {
 
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                PrismPageHeader(title: "新建文件",
-                                subtitle: "开启的类型会同时出现在右键「新建文件」和快捷面板 W 的后缀切换条中。")
+                PrismPageHeader(title: L10n.text("新建文件"),
+                                subtitle: L10n.text("开启的类型会同时出现在右键「新建文件」和快捷面板 W 的后缀切换条中。"))
 
                 PrismGroup {
                     HStack {
-                        Text("右键新建以后")
+                        Text(L10n.text("右键新建以后"))
                             .font(.system(size: 13))
                             .foregroundStyle(PrismUI.ink)
                         Spacer()
-                        Picker("右键新建以后", selection: afterCreating) {
-                            Text("直接改名").tag(AfterCreating.rename)
-                            Text("打开文件").tag(AfterCreating.open)
-                            Text("什么都不做").tag(AfterCreating.nothing)
+                        Picker(L10n.text("右键新建以后"), selection: afterCreating) {
+                            Text(L10n.text("直接改名")).tag(AfterCreating.rename)
+                            Text(L10n.text("打开文件")).tag(AfterCreating.open)
+                            Text(L10n.text("什么都不做")).tag(AfterCreating.nothing)
                         }
                         .labelsHidden()
                         .fixedSize()
@@ -49,16 +49,16 @@ struct TemplatesPane: View {
                     if afterCreating.wrappedValue == .rename, !AccessibilityPermission.isTrusted {
                         Divider().overlay(PrismUI.line)
                         HStack {
-                            RowLabel(title: "还差一项权限", detail: "要直接进入改名，请在「辅助功能」里允许超右", isProblem: true)
+                            RowLabel(title: L10n.text("还差一项权限"), detail: L10n.text("要直接进入改名，请在「辅助功能」里允许超右"), isProblem: true)
                             Spacer()
-                            Button("去允许…") { SystemSettings.open(.accessibility) }
+                            Button(L10n.text("去允许…")) { SystemSettings.open(.accessibility) }
                                 .controlSize(.small)
                         }
                         .frame(minHeight: 48)
                     }
                 }
 
-                PrismGroup(title: "常用类型") {
+                PrismGroup(title: L10n.text("常用类型")) {
                     ForEach(builtinIndices, id: \.self) { idx in
                         let template = model.config.templates[idx]
                         HStack(spacing: 10) {
@@ -74,7 +74,7 @@ struct TemplatesPane: View {
                     }
                 }
 
-                PrismGroup(title: "自己添加的类型", footer: "可以给每种类型写好开头内容（如 Python shebang），新建时自动带上。") {
+                PrismGroup(title: L10n.text("自己添加的类型"), footer: L10n.text("可以给每种类型写好开头内容（如 Python shebang），新建时自动带上。")) {
                     ForEach(suffixIndices, id: \.self) { idx in
                         suffixRow($model.config.templates[idx])
                         Divider().overlay(PrismUI.line)
@@ -97,10 +97,10 @@ struct TemplatesPane: View {
         let item = template.wrappedValue
         return HStack(spacing: 10) {
             RowLabel(title: ".\(item.ext)",
-                     detail: item.initialContent?.isEmpty == false ? "带有开头内容" : "空文件",
+                     detail: item.initialContent?.isEmpty == false ? L10n.text("带有开头内容") : L10n.text("空文件"),
                      icon: MenuIconFactory.templateIcon(ext: item.ext, size: 20))
             Spacer()
-            Button("编辑内容…") { editing = item }
+            Button(L10n.text("编辑内容…")) { editing = item }
                 .controlSize(.small)
             Button {
                 model.config.templates.removeAll { $0.id == item.id }
@@ -109,8 +109,8 @@ struct TemplatesPane: View {
                     .foregroundStyle(PrismUI.muted)
             }
             .buttonStyle(.borderless)
-            .help("删除 .\(item.ext)")
-            .accessibilityLabel("删除 .\(item.ext)")
+            .help(L10n.text("删除 .%@", item.ext))
+            .accessibilityLabel(L10n.text("删除 .%@", item.ext))
             BareSwitch(label: ".\(item.ext)", isOn: template.isEnabled)
         }
         .frame(minHeight: 46)
@@ -118,7 +118,7 @@ struct TemplatesPane: View {
 
     private var addRow: some View {
         HStack(spacing: 10) {
-            Text("添加类型")
+            Text(L10n.text("添加类型"))
                 .font(.system(size: 13))
                 .foregroundStyle(PrismUI.ink)
             if let suffixProblem {
@@ -128,12 +128,12 @@ struct TemplatesPane: View {
                     .fixedSize()
             }
             Spacer()
-            TextField("后缀，例如 py", text: $newSuffix)
+            TextField(L10n.text("后缀，例如 py"), text: $newSuffix)
                 .textFieldStyle(.roundedBorder)
                 .frame(width: 140)
                 .onSubmit(add)
                 .onChange(of: newSuffix) { suffixProblem = nil }
-            Button("添加", action: add)
+            Button(L10n.text("添加"), action: add)
                 .controlSize(.small)
                 .disabled(cleaned.isEmpty)
         }
@@ -147,15 +147,15 @@ struct TemplatesPane: View {
         let ext = cleaned
         guard !ext.isEmpty else { return }
         guard ext.rangeOfCharacter(from: CharacterSet(charactersIn: "/:").union(.whitespacesAndNewlines)) == nil else {
-            suffixProblem = "不能包含空格、/ 或 :"
+            suffixProblem = L10n.text("不能包含空格、/ 或 :")
             return
         }
         if let existing = model.config.templates.first(where: { $0.ext.lowercased() == ext }) {
-            suffixProblem = existing.isEnabled ? "已经有 .\(ext) 了" : "已经有 .\(ext)，打开开关就能用"
+            suffixProblem = existing.isEnabled ? L10n.text("已经有 .%@ 了", ext) : L10n.text("已经有 .%@，打开开关就能用", ext)
             return
         }
         model.config.templates.append(TemplateItem(
-            id: "tpl.suffix." + UUID().uuidString, name: ext, baseName: "未命名", ext: ext,
+            id: "tpl.suffix." + UUID().uuidString, name: ext, baseName: L10n.text("未命名"), ext: ext,
             symbol: "doc.fill", kind: .suffix, initialContent: Self.presetContent(for: ext)))
         newSuffix = ""
     }
@@ -165,7 +165,7 @@ struct TemplatesPane: View {
         case "py": return "#!/usr/bin/env python3\n\n"
         case "sh": return "#!/bin/bash\n\n"
         case "zsh": return "#!/bin/zsh\n\n"
-        case "html": return "<!DOCTYPE html>\n<html lang=\"zh-CN\">\n<head>\n  <meta charset=\"UTF-8\">\n  <title>文档</title>\n</head>\n<body>\n\n</body>\n</html>\n"
+        case "html": return L10n.text("<!DOCTYPE html>\n<html lang=\"zh-CN\">\n<head>\n  <meta charset=\"UTF-8\">\n  <title>文档</title>\n</head>\n<body>\n\n</body>\n</html>\n")
         default: return nil
         }
     }
@@ -188,8 +188,8 @@ private struct ContentEditor: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             VStack(alignment: .leading, spacing: 3) {
-                Text("新建 .\(template.ext) 时自动写入").font(.headline)
-                Text("留空就是一个空文件").font(.callout).foregroundStyle(.caption)
+                Text(L10n.text("新建 .%@ 时自动写入", template.ext)).font(.headline)
+                Text(L10n.text("留空就是一个空文件")).font(.callout).foregroundStyle(.caption)
             }
             CodeEditor(text: $text)
                 .frame(width: 460, height: 240)
@@ -199,8 +199,8 @@ private struct ContentEditor: View {
                 }
             HStack {
                 Spacer()
-                Button("取消", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("存储") {
+                Button(L10n.text("取消"), role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
+                Button(L10n.text("存储")) {
                     save(text)
                     dismiss()
                 }

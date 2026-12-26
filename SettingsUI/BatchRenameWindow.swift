@@ -28,7 +28,7 @@ struct BatchRenameWindowView: View {
         let trimmed = startNumberText.trimmingCharacters(in: .whitespaces)
         if trimmed.isEmpty { return nil }
         guard trimmed.allSatisfy(\.isNumber), let val = Int(trimmed), val >= 0, val <= 9_999_999 else {
-            return "起始编号请输入 0 到 9999999 之间的整数"
+            return L10n.text("起始编号请输入 0 到 9999999 之间的整数")
         }
         return nil
     }
@@ -66,7 +66,7 @@ struct BatchRenameWindowView: View {
         }.value
         guard !Task.isCancelled else { return }
         guard files.count == input.count else {
-            selectionError = "无法核实选区，请在访达中重新选择"
+            selectionError = L10n.text("无法核实选区，请在访达中重新选择")
             return
         }
         selection = files
@@ -133,10 +133,10 @@ struct BatchRenameWindowView: View {
         HStack(spacing: 10) {
             Image(nsImage: MenuIconFactory.prismIcon("rename", size: 20, isDark: colorScheme == .dark))
                 .frame(width: 20, height: 20)
-            Text("批量改名")
+            Text(L10n.text("批量改名"))
                 .font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(PrismUI.ink)
-            Text("已选 \(urls.count) 项")
+            Text(L10n.text("已选 %@ 项", urls.count))
                 .font(.system(size: 12))
                 .foregroundStyle(PrismUI.muted)
             Spacer()
@@ -147,7 +147,7 @@ struct BatchRenameWindowView: View {
                     Image(systemName: rules.keepExtension ? "lock.fill" : "lock.open")
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(rules.keepExtension ? PrismUI.blue : PrismUI.muted)
-                    Text(rules.keepExtension ? "扩展名不变" : "连同扩展名一起改")
+                    Text(rules.keepExtension ? L10n.text("扩展名不变") : L10n.text("连同扩展名一起改"))
                         .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(rules.keepExtension ? PrismUI.ink : PrismUI.warn)
                 }
@@ -158,7 +158,7 @@ struct BatchRenameWindowView: View {
             }
             .buttonStyle(.plain)
             .disabled(isRunning)
-            .help("开启时只修改主文件名，保护最后一个扩展名不被误改")
+            .help(L10n.text("开启时只修改主文件名，保护最后一个扩展名不被误改"))
         }
         .padding(.leading, 78)
         .padding(.trailing, 17)
@@ -178,7 +178,7 @@ struct BatchRenameWindowView: View {
         VStack(spacing: 7) {
             // 规则 1：替换文字
             HStack(spacing: 10) {
-                Toggle("替换文字", isOn: $rules.replaceEnabled)
+                Toggle(L10n.text("替换文字"), isOn: $rules.replaceEnabled)
                     .toggleStyle(.checkbox)
                     .font(.system(size: 13, weight: .medium))
                     .foregroundStyle(PrismUI.ink)
@@ -186,13 +186,13 @@ struct BatchRenameWindowView: View {
                     .disabled(isRunning)
 
                 HStack(spacing: 7) {
-                    ruleField("查找文字", text: $rules.findText, enabled: rules.replaceEnabled,
+                    ruleField(L10n.text("查找文字"), text: $rules.findText, enabled: rules.replaceEnabled,
                               isBad: rules.replaceEnabled && hasInvalidChars(rules.findText))
                         .focused($focusedField, equals: .find)
                     Image(systemName: "arrow.right")
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(PrismUI.dim)
-                    ruleField("替换为", text: $rules.replaceText, enabled: rules.replaceEnabled,
+                    ruleField(L10n.text("替换为"), text: $rules.replaceText, enabled: rules.replaceEnabled,
                               isBad: rules.replaceEnabled && hasInvalidChars(rules.replaceText))
                 }
                 .opacity(rules.replaceEnabled ? 1 : 0.5)
@@ -206,7 +206,7 @@ struct BatchRenameWindowView: View {
 
             // 规则 2：加前缀后缀
             HStack(spacing: 10) {
-                Toggle("加前缀后缀", isOn: $rules.affixEnabled)
+                Toggle(L10n.text("加前缀后缀"), isOn: $rules.affixEnabled)
                     .toggleStyle(.checkbox)
                     .font(.system(size: 13, weight: .medium))
                     .foregroundStyle(PrismUI.ink)
@@ -214,13 +214,13 @@ struct BatchRenameWindowView: View {
                     .disabled(isRunning)
 
                 HStack(spacing: 7) {
-                    ruleField("前缀（例如 交付_）", text: $rules.prefix, enabled: rules.affixEnabled,
+                    ruleField(L10n.text("前缀（例如 交付_）"), text: $rules.prefix, enabled: rules.affixEnabled,
                               isBad: rules.affixEnabled && hasInvalidChars(rules.prefix))
                         .focused($focusedField, equals: .prefix)
-                    Text("文件名")
+                    Text(L10n.text("文件名"))
                         .font(.system(size: 12))
                         .foregroundStyle(PrismUI.muted)
-                    ruleField("后缀", text: $rules.suffix, enabled: rules.affixEnabled,
+                    ruleField(L10n.text("后缀"), text: $rules.suffix, enabled: rules.affixEnabled,
                               isBad: rules.affixEnabled && hasInvalidChars(rules.suffix))
                 }
                 .opacity(rules.affixEnabled ? 1 : 0.5)
@@ -234,7 +234,7 @@ struct BatchRenameWindowView: View {
 
             // 规则 3：编号
             HStack(spacing: 10) {
-                Toggle("编号", isOn: $rules.numberEnabled)
+                Toggle(L10n.text("编号"), isOn: $rules.numberEnabled)
                     .toggleStyle(.checkbox)
                     .font(.system(size: 13, weight: .medium))
                     .foregroundStyle(PrismUI.ink)
@@ -242,32 +242,32 @@ struct BatchRenameWindowView: View {
                     .disabled(isRunning)
 
                 HStack(spacing: 7) {
-                    Text("从").font(.system(size: 12)).foregroundStyle(PrismUI.muted)
+                    Text(L10n.text("从")).font(.system(size: 12)).foregroundStyle(PrismUI.muted)
                     ruleField("01", text: $startNumberText, enabled: rules.numberEnabled,
                               isBad: numberValidationError != nil)
                         .frame(width: 64)
                         .focused($focusedField, equals: .startNumber)
-                    Text("开始").font(.system(size: 12)).foregroundStyle(PrismUI.muted)
+                    Text(L10n.text("开始")).font(.system(size: 12)).foregroundStyle(PrismUI.muted)
 
-                    Picker("位数", selection: $rules.digits) {
+                    Picker(L10n.text("位数"), selection: $rules.digits) {
                         ForEach(1...4, id: \.self) { d in
-                            Text("\(d) 位").tag(d)
+                            Text(L10n.text("%@ 位", d)).tag(d)
                         }
                     }
                     .labelsHidden()
                     .frame(width: 68)
                     .disabled(!rules.numberEnabled || isRunning)
 
-                    Picker("位置", selection: $rules.numberPosition) {
-                        Text("放末尾").tag(BatchRenameRules.NumberPosition.suffix)
-                        Text("放开头").tag(BatchRenameRules.NumberPosition.prefix)
+                    Picker(L10n.text("位置"), selection: $rules.numberPosition) {
+                        Text(L10n.text("放末尾")).tag(BatchRenameRules.NumberPosition.suffix)
+                        Text(L10n.text("放开头")).tag(BatchRenameRules.NumberPosition.prefix)
                     }
                     .labelsHidden()
                     .frame(width: 84)
                     .disabled(!rules.numberEnabled || isRunning)
 
-                    Text("分隔").font(.system(size: 12)).foregroundStyle(PrismUI.muted)
-                    ruleField("无", text: $rules.separator, enabled: rules.numberEnabled,
+                    Text(L10n.text("分隔")).font(.system(size: 12)).foregroundStyle(PrismUI.muted)
+                    ruleField(L10n.text("无"), text: $rules.separator, enabled: rules.numberEnabled,
                               isBad: rules.numberEnabled && hasInvalidChars(rules.separator))
                         .frame(width: 52)
                     Spacer(minLength: 0)
@@ -312,10 +312,10 @@ struct BatchRenameWindowView: View {
                 VStack(spacing: 0) {
                     // 固定表头（31pt）
                     HStack(spacing: 6) {
-                        Text("原文件名")
+                        Text(L10n.text("原文件名"))
                             .frame(width: oldW, alignment: .leading)
                         Spacer().frame(width: 24)
-                        Text("新文件名")
+                        Text(L10n.text("新文件名"))
                             .frame(width: newW, alignment: .leading)
                     }
                     .font(.system(size: 12, weight: .medium))
@@ -404,7 +404,7 @@ struct BatchRenameWindowView: View {
         .frame(minHeight: 33)
         .background(index.isMultiple(of: 2) ? Color.clear : PrismUI.cardBg)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("原名 \(item.originalName)，新名 \(item.newName)" + (item.conflict.map { "，冲突：\($0.message)" } ?? ""))
+        .accessibilityLabel(L10n.text("原名 %@，新名 %@", item.originalName, item.newName) + (item.conflict.map { L10n.text("，冲突：%@", $0.message) } ?? ""))
     }
 
     /// 精确计算旧主名与新主名的公共前后缀，对变化部分用青色粗体高亮，扩展名独立灰显
@@ -457,12 +457,12 @@ struct BatchRenameWindowView: View {
         } else if let folder = permissionDeniedFolder {
             HStack(spacing: 8) {
                 Image(systemName: "lock.fill").foregroundStyle(PrismUI.warn)
-                Text("「\(folder)」里没有写入权限，请在访达检查权限或前往系统设置授权。")
+                Text(L10n.text("「%@」里没有写入权限，请在访达检查权限或前往系统设置授权。", folder))
                     .font(.system(size: 12))
                     .foregroundStyle(PrismUI.warn)
                 Spacer()
                 if privacyBlockedPath != nil {
-                    Button("打开系统设置") { SystemSettings.open(.filesAndFolders) }
+                    Button(L10n.text("打开系统设置")) { SystemSettings.open(.filesAndFolders) }
                         .controlSize(.small)
                 }
             }
@@ -470,17 +470,17 @@ struct BatchRenameWindowView: View {
             .padding(.top, 8)
         } else if !failedItems.isEmpty {
             VStack(alignment: .leading, spacing: 3) {
-                Text("以下 \(failedItems.count) 项没能改名（关闭占用文件后可重试）：")
+                Text(L10n.text("以下 %@ 项没能改名（关闭占用文件后可重试）：", failedItems.count))
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(PrismUI.warn)
                 ForEach(failedItems.prefix(4), id: \.fileName) { item in
-                    Text("• \(item.fileName)：\(item.reason)")
+                    Text(L10n.text("• %@：%@", item.fileName, item.reason))
                         .font(.system(size: 11.5))
                         .foregroundStyle(PrismUI.warn)
                         .lineLimit(1)
                 }
                 if failedItems.count > 4 {
-                    Text("……还有 \(failedItems.count - 4) 项")
+                    Text(L10n.text("……还有 %@ 项", failedItems.count - 4))
                         .font(.system(size: 11.5))
                         .foregroundStyle(PrismUI.muted)
                 }
@@ -497,7 +497,7 @@ struct BatchRenameWindowView: View {
         HStack(spacing: 10) {
             if isRunning {
                 VStack(alignment: .leading, spacing: 5) {
-                    Text("正在改名（\(completedCount)/\(max(totalCount, currentPlan.changedCount))）…")
+                    Text(L10n.text("正在改名（%@/%@）…", completedCount, max(totalCount, currentPlan.changedCount)))
                         .font(.system(size: 12.5, weight: .medium))
                         .foregroundStyle(PrismUI.ink)
                     GeometryReader { geo in
@@ -512,27 +512,27 @@ struct BatchRenameWindowView: View {
                     .frame(width: 210, height: 5)
                 }
             } else if selectionError == nil && plannedRules != effectiveRules {
-                Text("正在更新预览…").foregroundStyle(PrismUI.muted)
+                Text(L10n.text("正在更新预览…")).foregroundStyle(PrismUI.muted)
             } else if topErrorMessage != nil {
-                Text("先解决上方问题")
+                Text(L10n.text("先解决上方问题"))
                     .font(.system(size: 12.5, weight: .medium))
                     .foregroundStyle(PrismUI.warn)
             } else if currentPlan.changedCount > 0 {
-                Text("将改名 \(currentPlan.changedCount) 项")
+                Text(L10n.text("将改名 %@ 项", currentPlan.changedCount))
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(PrismUI.ink)
             } else {
-                Text("设置上面的规则后，右侧实时显示新名字")
+                Text(L10n.text("设置上面的规则后，右侧实时显示新名字"))
                     .font(.system(size: 12))
                     .foregroundStyle(PrismUI.muted)
             }
 
             Spacer()
 
-            Button("取消") { onClose() }
+            Button(L10n.text("取消")) { onClose() }
                 .disabled(isRunning)
 
-            Button(currentPlan.changedCount > 0 ? "改名 \(currentPlan.changedCount) 项  ⌘↩" : "改名  ⌘↩") {
+            Button(currentPlan.changedCount > 0 ? L10n.text("改名 %@ 项  ⌘↩", currentPlan.changedCount) : L10n.text("改名  ⌘↩")) {
                 submitRename()
             }
             .buttonStyle(.borderedProminent)
@@ -618,10 +618,10 @@ struct BatchRenameWindowView: View {
 
     private func shortConflictTag(_ conflict: BatchRenameConflict) -> String {
         switch conflict {
-        case .invalidCharacters: return "非法字符"
-        case .emptyName: return "空名称"
-        case .duplicateTarget: return "重名"
-        case .occupiedByUnselected: return "已有同名"
+        case .invalidCharacters: return L10n.text("非法字符")
+        case .emptyName: return L10n.text("空名称")
+        case .duplicateTarget: return L10n.text("重名")
+        case .occupiedByUnselected: return L10n.text("已有同名")
         }
     }
 }

@@ -11,7 +11,7 @@ test_dir=$(mktemp -d build/core-tests.XXXXXX)
 trap 'rm -rf "$test_dir"' EXIT
 
 swiftc -parse-as-library -swift-version 5 -D CORE_TESTS -o "$test_dir/test_core" \
-  Shared/ActionInfo.swift Shared/AppConfig.swift Shared/AppLog.swift \
+  Shared/L10n.swift Shared/ActionInfo.swift Shared/AppConfig.swift Shared/AppLog.swift \
   Shared/BatchRenamePlan.swift Shared/FileIdentity.swift Shared/ConfigStore.swift \
   Shared/AccessibilityPermission.swift Shared/MediaFileClassifier.swift \
   Shared/MenuCatalog.swift Shared/MenuIconFactory.swift Shared/TemplateContent.swift \
@@ -20,4 +20,6 @@ swiftc -parse-as-library -swift-version 5 -D CORE_TESTS -o "$test_dir/test_core"
   SuperRightClick/Problem.swift SuperRightClick/Shell.swift \
   SuperRightClick/UndoCenter.swift SuperRightClick/MediaOps.swift \
   scripts/test_core.swift
-"$test_dir/test_core" "$@"
+cp -R Shared/en.lproj "$test_dir/"
+"$test_dir/test_core" -AppleLanguages '(zh-Hans)' "$@"
+"$test_dir/test_core" -AppleLanguages '(en)' --test-english

@@ -19,7 +19,7 @@ private func buildSettingsWindow(initialPane: Pane) -> UnsafeMutableRawPointer {
     let host = NSHostingController(rootView: SettingsView(initialPane: initialPane))
     let window = NSWindow(contentViewController: host)
     window.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
-    window.title = "超右设置"
+    window.title = L10n.text("超右设置")
     window.titleVisibility = .hidden
     window.titlebarAppearsTransparent = true
     window.tabbingMode = .disallowed
@@ -44,7 +44,7 @@ public func createBatchRenameWindow(_ pathsJSON: UnsafePointer<CChar>) -> Unsafe
         backing: .buffered,
         defer: false
     )
-    window.title = "批量改名"
+    window.title = L10n.text("批量改名")
     window.titleVisibility = .hidden
     window.titlebarAppearsTransparent = true
     window.tabbingMode = .disallowed

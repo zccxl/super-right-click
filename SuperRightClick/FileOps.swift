@@ -21,15 +21,15 @@ enum FileOps {
                          expected: FileIdentity? = nil,
                          onCommit: ((URL, FileIdentity, FileSnapshot?) -> Void)? = nil) -> Outcome {
         if let expected, FileIdentity.capture(source)?.sameFile(as: expected) != true {
-            return .failed(Problem(reason: "「\(source.lastPathComponent)」已被替换，请重新剪切", isGone: true))
+            return .failed(Problem(reason: L10n.text("「%@」已被替换，请重新剪切", source.lastPathComponent), isGone: true))
         }
         let item = Item(source, followLinks: false)
         guard item != .missing else { return .failed(.gone) }
         guard Item(folder).isFolder != false else {
-            return .failed(Problem(reason: "找不到「\(folder.lastPathComponent)」这个文件夹"))
+            return .failed(Problem(reason: L10n.text("找不到「%@」这个文件夹", folder.lastPathComponent)))
         }
         if item.isFolder == true, isInside(folder, source) {
-            return .failed(Problem(reason: "不能放进它自己里面"))
+            return .failed(Problem(reason: L10n.text("不能放进它自己里面")))
         }
         if mode == .move, Item(source.deletingLastPathComponent()).isSame(as: Item(folder)) {
             return .alreadyThere
@@ -79,7 +79,7 @@ enum FileOps {
                 try removeIsolated(isolated)
             }
         } catch {
-            throw Problem(reason: "已经复制过去，原件未能移除（\(Problem(error).reason)）")
+            throw Problem(reason: L10n.text("已经复制过去，原件未能移除（%@）", Problem(error).reason))
         }
     }
 
@@ -89,7 +89,7 @@ enum FileOps {
             if isReadOnly(folder) { return .cannotWrite(folder) }
             let parent = source.deletingLastPathComponent()
             if mode == .move, isReadOnly(parent) {
-                return Problem(reason: "「\(parent.lastPathComponent)」里的文件不允许移走")
+                return Problem(reason: L10n.text("「%@」里的文件不允许移走", parent.lastPathComponent))
             }
         }
         if problem.isPrivacyBlock, mode == .move, let locked = locked(source) { return locked }
@@ -100,7 +100,7 @@ enum FileOps {
     static func explain(_ error: Error, writingIn folder: URL) -> Problem {
         let problem = Problem(error)
         if problem == .noPermission { return .cannotWrite(folder) }
-        if problem.isGone, Item(folder) == .missing { return Problem(reason: "这个文件夹已经不在了") }
+        if problem.isGone, Item(folder) == .missing { return Problem(reason: L10n.text("这个文件夹已经不在了")) }
         return problem
     }
 
@@ -110,7 +110,7 @@ enum FileOps {
 
     static func locked(_ url: URL) -> Problem? {
         guard (try? url.resourceValues(forKeys: [.isUserImmutableKey]))?.isUserImmutable == true else { return nil }
-        return Problem(reason: "文件被锁定了，先在「显示简介」里取消「已锁定」")
+        return Problem(reason: L10n.text("文件被锁定了，先在「显示简介」里取消「已锁定」"))
     }
 
     // MARK: - 新建 / 删除 / 隐藏
@@ -131,10 +131,10 @@ enum FileOps {
     static func createFileNamed(_ name: String, contents: Data, in folder: URL) throws -> Output {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, trimmed != ".", trimmed != ".." else {
-            throw Problem(reason: "文件名不能为空")
+            throw Problem(reason: L10n.text("文件名不能为空"))
         }
         if trimmed.rangeOfCharacter(from: CharacterSet(charactersIn: "/:\u{0}")) != nil {
-            throw Problem(reason: "文件名不能包含 / 或 :")
+            throw Problem(reason: L10n.text("文件名不能包含 / 或 :"))
         }
         let split = splitFileName(trimmed)
         return try createFile(split.base, split.ext, contents: contents, in: folder)
@@ -159,10 +159,10 @@ enum FileOps {
     static func restoreFromTrash(trashedURL: URL, to source: URL) throws {
         guard Item(trashedURL, followLinks: false) != .missing else { throw Problem.gone }
         guard Item(source, followLinks: false) == .missing else {
-            throw Problem(reason: "原位置已经有同名文件「\(source.lastPathComponent)」了，没有覆盖")
+            throw Problem(reason: L10n.text("原位置已经有同名文件「%@」了，没有覆盖", source.lastPathComponent))
         }
         guard Item(source.deletingLastPathComponent()).isFolder != false else {
-            throw Problem(reason: "原来的文件夹已经不在了")
+            throw Problem(reason: L10n.text("原来的文件夹已经不在了"))
         }
         do {
             try FileManager.default.moveItem(at: trashedURL, to: source)
@@ -183,7 +183,7 @@ enum FileOps {
     static func withVerifiedItem<T>(_ url: URL, expected: FileIdentity,
                                     operation: (URL) throws -> T) throws -> T {
         guard FileIdentity.capture(url)?.sameFile(as: expected) == true else {
-            throw Problem(reason: "「\(url.lastPathComponent)」已变化，请重新选择", isGone: true)
+            throw Problem(reason: L10n.text("「%@」已变化，请重新选择", url.lastPathComponent), isGone: true)
         }
         let staging = url.deletingLastPathComponent()
             .appendingPathComponent(".超右核验-\(UUID().uuidString)", isDirectory: true)
@@ -196,13 +196,13 @@ enum FileOps {
         try moveExclusive(from: url, to: isolated)
         do {
             guard FileIdentity.capture(isolated)?.sameFile(as: expected) == true else {
-                throw Problem(reason: "「\(url.lastPathComponent)」已被替换，请重新选择", isGone: true)
+                throw Problem(reason: L10n.text("「%@」已被替换，请重新选择", url.lastPathComponent), isGone: true)
             }
             return try operation(isolated)
         } catch {
             let recovery = restoreOrRecover(from: isolated, to: url)
             if let problem = recovery.problem {
-                throw Problem(reason: "\(Problem(error).reason)，请检查「\((recovery.url ?? isolated).path)」\(problem.reason)")
+                throw Problem(reason: L10n.text("%@，请检查「%@」%@", Problem(error).reason, (recovery.url ?? isolated).path, problem.reason))
             }
             throw error
         }
@@ -225,7 +225,7 @@ enum FileOps {
     /// 切换单个文件的隐藏状态，返回切换后是否隐藏
     static func toggleHidden(_ url: URL) throws -> Bool {
         guard !url.lastPathComponent.hasPrefix(".") else {
-            throw Problem(reason: "名字以点开头的文件，系统总是隐藏的")
+            throw Problem(reason: L10n.text("名字以点开头的文件，系统总是隐藏的"))
         }
         do {
             var target = url
@@ -298,7 +298,7 @@ enum FileOps {
             case .missing, .unknown: return name
             }
         }
-        return (base.isEmpty ? "未命名" : base) + (ext.isEmpty ? "" : ".\(ext)")
+        return (base.isEmpty ? L10n.text("未命名") : base) + (ext.isEmpty ? "" : ".\(ext)")
     }
 
     /// 依次试「名字」「名字 2」「名字 3」…，用第一个没被占的。
@@ -320,7 +320,7 @@ enum FileOps {
                 continue
             }
         }
-        throw Problem(reason: "同名的文件太多了")
+        throw Problem(reason: L10n.text("同名的文件太多了"))
     }
 
     // MARK: - 原子改名
@@ -367,7 +367,7 @@ enum FileOps {
     static func moveExact(from source: URL, to destination: URL, expected: FileIdentity) throws {
         guard Item(source, followLinks: false) != .missing else { throw Problem.gone }
         guard Item(destination, followLinks: false) == .missing else {
-            throw Problem(reason: "那里已经有同名的文件「\(destination.lastPathComponent)」了，没有覆盖")
+            throw Problem(reason: L10n.text("那里已经有同名的文件「%@」了，没有覆盖", destination.lastPathComponent))
         }
         let sourceItem = Item(source, followLinks: false)
         let destinationFolder = destination.deletingLastPathComponent()
@@ -422,7 +422,7 @@ enum FileOps {
 
         var permissionDeniedFolder: String? {
             failed.first(where: {
-                $0.problem == .noPermission || $0.problem.reason.contains("没有写入权限")
+                $0.problem.isWriteDenied
             })?.source.deletingLastPathComponent().path
         }
     }
@@ -468,7 +468,7 @@ enum FileOps {
         guard plan.canExecute else {
             var result = RenameExecutionResult(total: plan.changedCount)
             for item in plan.changedItems {
-                let reason = item.conflict?.message ?? "没有需要改名的文件"
+                let reason = item.conflict?.message ?? L10n.text("没有需要改名的文件")
                 result.failed.append(RenameFailure(source: item.sourceURL, destination: item.destinationURL,
                                                    problem: Problem(reason: reason)))
             }
@@ -482,7 +482,7 @@ enum FileOps {
             var result = RenameExecutionResult(total: plan.changedCount)
             result.failed = plan.changedItems.map {
                 RenameFailure(source: $0.sourceURL, destination: $0.destinationURL,
-                              problem: Problem(reason: "选区已变化，请重新选择"))
+                              problem: Problem(reason: L10n.text("选区已变化，请重新选择")))
             }
             result.completed = result.total
             progress?(result.completed, result.total)
@@ -517,7 +517,7 @@ enum FileOps {
             if let expected = request.expectedIdentity, !current.sameFile(as: expected) {
                 return failedComponent(
                     requests, failing: request,
-                    problem: Problem(reason: "「\(request.source.lastPathComponent)」已经被别的文件替换了，没有动它",
+                    problem: Problem(reason: L10n.text("「%@」已经被别的文件替换了，没有动它", request.source.lastPathComponent),
                                      isGone: true))
             }
             identities[key] = current
@@ -554,7 +554,7 @@ enum FileOps {
                         } else {
                             outcome.failed.append(RenameFailure(
                                 source: req.source, destination: req.destination,
-                                problem: Problem(reason: "同组改名已回滚：\(problem.reason)")))
+                                problem: Problem(reason: L10n.text("同组改名已回滚：%@", problem.reason))))
                         }
                     }
                     return outcome
@@ -575,13 +575,13 @@ enum FileOps {
             let target = request.destination
             do {
                 guard FileIdentity.capture(current)?.sameFile(as: identity) == true else {
-                    throw Problem(reason: "「\(request.source.lastPathComponent)」在改名过程中被替换了", isGone: true)
+                    throw Problem(reason: L10n.text("「%@」在改名过程中被替换了", request.source.lastPathComponent), isGone: true)
                 }
                 if Item(target, followLinks: false) != .missing {
                     if let targetIdentity = FileIdentity.capture(target), targetIdentity.sameFile(as: identity) {
                         try renameSameFile(from: current, to: target)
                     } else {
-                        throw Problem(reason: "那里已经有同名的文件「\(target.lastPathComponent)」了，没有覆盖")
+                        throw Problem(reason: L10n.text("那里已经有同名的文件「%@」了，没有覆盖", target.lastPathComponent))
                     }
                 } else {
                     try moveExclusive(from: current, to: target)
@@ -631,7 +631,7 @@ enum FileOps {
             if key == failure.request.source.standardizedFileURL.path {
                 var problem = failure.problem
                 if let rollback = rollbackProblems[key] {
-                    problem = Problem(reason: "\(problem.reason)；回滚时：\(rollback.reason)",
+                    problem = Problem(reason: L10n.text("%@；回滚时：%@", problem.reason, rollback.reason),
                                       isPrivacyBlock: problem.isPrivacyBlock || rollback.isPrivacyBlock,
                                       isGone: problem.isGone)
                 }
@@ -643,7 +643,7 @@ enum FileOps {
             } else {
                 outcome.failed.append(RenameFailure(
                     source: request.source, destination: request.destination,
-                    problem: Problem(reason: "同组改名已回滚：\(failure.problem.reason)")))
+                    problem: Problem(reason: L10n.text("同组改名已回滚：%@", failure.problem.reason))))
             }
         }
         return outcome
@@ -659,7 +659,7 @@ enum FileOps {
             } else {
                 outcome.failed.append(RenameFailure(
                     source: request.source, destination: request.destination,
-                    problem: Problem(reason: "同组改名未执行：\(problem.reason)")))
+                    problem: Problem(reason: L10n.text("同组改名未执行：%@", problem.reason))))
             }
         }
         return outcome
@@ -692,7 +692,7 @@ enum FileOps {
             let recovery = try firstFreeName(split.base, split.ext, in: folder) { target in
                 try moveExclusive(from: current, to: target)
             }
-            return (recovery, Problem(reason: "原名「\(desired.lastPathComponent)」被占用，已恢复到「\(recovery.lastPathComponent)」"))
+            return (recovery, Problem(reason: L10n.text("原名「%@」被占用，已恢复到「%@」", desired.lastPathComponent, recovery.lastPathComponent)))
         } catch {
             return (nil, Problem(error))
         }
@@ -713,7 +713,7 @@ enum FileOps {
         do {
             try FileManager.default.removeItem(at: url)
         } catch {
-            AppLog.write("临时文件没能清理", error: error)
+            AppLog.write(L10n.text("临时文件没能清理"), error: error)
         }
     }
 
@@ -777,7 +777,7 @@ struct FileSnapshot {
     init(_ url: URL, expected: FileIdentity?) throws {
         guard let current = FileIdentity.capture(url) else { throw Problem.gone }
         if let expected, !current.unchangedContent(comparedTo: expected) {
-            throw Problem(reason: "「\(url.lastPathComponent)」已变化")
+            throw Problem(reason: L10n.text("「%@」已变化", url.lastPathComponent))
         }
         identity = current
         var entries: [String: FileIdentity] = [:]
@@ -794,7 +794,7 @@ struct FileSnapshot {
             for name in try FileManager.default.contentsOfDirectory(atPath: folder.path) {
                 let child = folder.appendingPathComponent(name, isDirectory: false)
                 guard let info = FileIdentity.capture(child), info.volume == current.volume else {
-                    throw Problem(reason: "无法核实「\(name)」")
+                    throw Problem(reason: L10n.text("无法核实「%@」", name))
                 }
                 let relative = prefix + name
                 try visit(relative, info)
@@ -806,10 +806,10 @@ struct FileSnapshot {
     /// 逐项比对，遇到差异立即停止，避免在撤销大目录时再创建一份完整快照。
     func validate(_ url: URL) throws {
         guard FileIdentity.capture(url)?.unchangedContent(comparedTo: identity) == true else {
-            throw Problem(reason: "「\(url.lastPathComponent)」已变化")
+            throw Problem(reason: L10n.text("「%@」已变化", url.lastPathComponent))
         }
         guard identity.isDirectory else { return }
-        let changed = Problem(reason: "「\(url.lastPathComponent)」内有文件被修改，已保留整个文件夹")
+        let changed = Problem(reason: L10n.text("「%@」内有文件被修改，已保留整个文件夹", url.lastPathComponent))
         var checked = 0
         try Self.walk(url, root: identity) { path, info in
             guard children[path] == info else { throw changed }

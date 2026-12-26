@@ -42,17 +42,17 @@ final class ActionServer: AppEngineProtocol {
 
     func performUndo(expectedID: String?, completion: ((Result<String, Problem>) -> Void)? = nil) {
         guard let expectedID, UndoCenter.shared.hasUndo else {
-            let problem = Problem(reason: "没有可撤销的操作")
+            let problem = Problem(reason: L10n.text("没有可撤销的操作"))
             DispatchQueue.main.async {
                 if let completion {
                     completion(.failure(problem))
                 } else {
-                    self.show(.info, "没有可撤销的操作")
+                    self.show(.info, L10n.text("没有可撤销的操作"))
                 }
             }
             return
         }
-        let id = begin("正在撤销", delayedNotice: false)
+        let id = begin(L10n.text("正在撤销"), delayedNotice: false)
         work.async {
             let result = UndoCenter.shared.undo(expectedID: expectedID)
             DispatchQueue.main.async {
@@ -65,7 +65,7 @@ final class ActionServer: AppEngineProtocol {
                     case .success(let message):
                         self.show(.success, message)
                     case .failure(let problem):
-                        self.show(.failure, "没能撤销", problem.reason)
+                        self.show(.failure, L10n.text("没能撤销"), problem.reason)
                     }
                 }
             }
@@ -109,7 +109,7 @@ final class ActionServer: AppEngineProtocol {
         do {
             try ConfigStore.save(config)
         } catch {
-            AppLog.write("保存近期目录失败", error: error)
+            AppLog.write(L10n.text("保存近期目录失败"), error: error)
         }
     }
 
@@ -121,7 +121,7 @@ final class ActionServer: AppEngineProtocol {
         do {
             try ConfigStore.save(config)
         } catch {
-            AppLog.write("保存路径格式失败", error: error)
+            AppLog.write(L10n.text("保存路径格式失败"), error: error)
         }
     }
 
@@ -134,7 +134,7 @@ final class ActionServer: AppEngineProtocol {
         do {
             try ConfigStore.save(config)
         } catch {
-            AppLog.write("保存图片处理偏好失败", error: error)
+            AppLog.write(L10n.text("保存图片处理偏好失败"), error: error)
         }
     }
 
@@ -152,12 +152,12 @@ final class ActionServer: AppEngineProtocol {
             self?.respond(to: $0)
         }
         if let port {
-            AppLog.write("超右已启动，端口 \(port)")
+            AppLog.write(L10n.text("超右已启动，端口 %@", port))
         } else {
             let range = LocalChannel.portRange
-            AppLog.write("端口 \(range.lowerBound)–\(range.upperBound) 都被占用，右键菜单连不上主程序")
-            HUD.shared.show(Notice(kind: .failure, title: "右键菜单暂时用不了",
-                                   detail: "超右要用的本机端口都被别的程序占着。重新启动电脑一般就能恢复"))
+            AppLog.write(L10n.text("端口 %@–%@ 都被占用，右键菜单连不上主程序", range.lowerBound, range.upperBound))
+            HUD.shared.show(Notice(kind: .failure, title: L10n.text("右键菜单暂时用不了"),
+                                   detail: L10n.text("超右要用的本机端口都被别的程序占着。重新启动电脑一般就能恢复")))
         }
         if batchRenameObserver == nil {
             batchRenameObserver = NotificationCenter.default.addObserver(
@@ -173,7 +173,7 @@ final class ActionServer: AppEngineProtocol {
     /// 在通道的线程上执行，要尽快返回：用户正等着菜单弹出来
     func respond(to data: Data) -> Data? {
         guard let request = try? JSONDecoder().decode(ChannelRequest.self, from: data) else {
-            AppLog.write("收到读不懂的请求，已忽略")
+            AppLog.write(L10n.text("收到读不懂的请求，已忽略"))
             return nil
         }
         switch request.op {
@@ -221,9 +221,9 @@ final class ActionServer: AppEngineProtocol {
         case .cut: cut(urls)
         case .pasteHere: paste(into: urls.first)
         case .cancelCut: cancelCut()
-        case .copyPath: copyText(urls.map(\.path), "路径")
+        case .copyPath: copyText(urls.map(\.path), L10n.text("路径"))
         case .copyPathFormatted: copyPathFormatted(urls, payload: action.payload)
-        case .copyName: copyText(urls.map(\.lastPathComponent), "文件名")
+        case .copyName: copyText(urls.map(\.lastPathComponent), L10n.text("文件名"))
         case .toggleHidden: toggleHiddenFiles()
         case .openFolder: openFolder(action.payload)
         case .compress: compress(urls)
@@ -252,7 +252,7 @@ final class ActionServer: AppEngineProtocol {
     private func undoable(_ notice: Notice, id: String?) -> Notice {
         guard let id else { return notice }
         var notice = notice
-        notice.undoLabel = "撤销"
+        notice.undoLabel = L10n.text("撤销")
         notice.onUndo = { [weak self] completion in
             self?.performUndo(expectedID: id, completion: completion)
         }
@@ -352,7 +352,7 @@ final class ActionServer: AppEngineProtocol {
         runningLock.unlock()
         guard !empty else { return false }
         whenIdle = body
-        show(.working, "正在收尾，做完就退出", titles.joined(separator: "\n"))
+        show(.working, L10n.text("正在收尾，做完就退出"), titles.joined(separator: "\n"))
         return true
     }
 
@@ -361,9 +361,9 @@ final class ActionServer: AppEngineProtocol {
     private func newFile(template id: String?, in folder: URL?) {
         let config = ConfigStore.load()
         guard let folder, let template = config.templates.first(where: { $0.id == id }) else {
-            return show(.failure, "没能新建文件", "设置里已经没有这个类型了")
+            return show(.failure, L10n.text("没能新建文件"), L10n.text("设置里已经没有这个类型了"))
         }
-        inBackground("正在新建文件") {
+        inBackground(L10n.text("正在新建文件")) {
             let contents = template.kind == .builtin
                 ? TemplateContent.data(for: template.builtinKey) ?? Data()
                 : Data((template.initialContent ?? "").utf8)
@@ -374,7 +374,7 @@ final class ActionServer: AppEngineProtocol {
                 self.afterCreating(output, config)
             case .failure(let error):
                 let problem = Problem(error)
-                self.show(.failure, "没能新建文件", problem.reason)
+                self.show(.failure, L10n.text("没能新建文件"), problem.reason)
                 if problem.isPrivacyBlock { Dialogs.showPrivacyGuide(for: folder) }
             }
         }
@@ -382,17 +382,17 @@ final class ActionServer: AppEngineProtocol {
 
     private func newFileNamed(_ name: String?, in folder: URL?) {
         guard let folder else {
-            return show(.failure, "没能新建文件", "找不到目标文件夹")
+            return show(.failure, L10n.text("没能新建文件"), L10n.text("找不到目标文件夹"))
         }
         guard let rawName = name else {
-            return show(.failure, "没能新建文件", "文件名不能为空")
+            return show(.failure, L10n.text("没能新建文件"), L10n.text("文件名不能为空"))
         }
         let trimmed = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, trimmed != ".", trimmed != ".." else {
-            return show(.failure, "没能新建文件", "文件名不能为空")
+            return show(.failure, L10n.text("没能新建文件"), L10n.text("文件名不能为空"))
         }
         if trimmed.rangeOfCharacter(from: CharacterSet(charactersIn: "/:\u{0}")) != nil {
-            return show(.failure, "没能新建文件", "文件名不能包含 / 或 :")
+            return show(.failure, L10n.text("没能新建文件"), L10n.text("文件名不能包含 / 或 :"))
         }
 
         let config = ConfigStore.load()
@@ -413,7 +413,7 @@ final class ActionServer: AppEngineProtocol {
             contents = Data()
         }
 
-        inBackground("正在新建文件") {
+        inBackground(L10n.text("正在新建文件")) {
             Result { try FileOps.createFileNamed(trimmed, contents: contents, in: folder) }
         } then: { result in
             switch result {
@@ -421,14 +421,14 @@ final class ActionServer: AppEngineProtocol {
                 let url = output.url
                 let undoID = self.recordNewFile(output)
                 FinderBridge.revealIfFinderActive([url])
-                let detail = template == nil ? nil : "已按模板写入初始内容"
+                let detail = template == nil ? nil : L10n.text("已按模板写入初始内容")
                 let notice = Notice(kind: .success,
-                                    title: "已新建「\(url.lastPathComponent)」",
+                                    title: L10n.text("已新建「%@」", url.lastPathComponent),
                                     detail: detail)
                 self.show(self.undoable(notice, id: undoID))
             case .failure(let error):
                 let problem = Problem(error)
-                self.show(.failure, "没能新建文件", problem.reason)
+                self.show(.failure, L10n.text("没能新建文件"), problem.reason)
                 if problem.isPrivacyBlock { Dialogs.showPrivacyGuide(for: folder) }
             }
         }
@@ -437,7 +437,7 @@ final class ActionServer: AppEngineProtocol {
     private func recordNewFile(_ output: FileOps.Output) -> String? {
         guard let product = output.undoItem else { return nil }
         let id = UndoCenter.shared.record(.products(
-            kind: .newFile, title: "新建「\(output.url.lastPathComponent)」", items: [product]))
+            kind: .newFile, title: L10n.text("新建「%@」", output.url.lastPathComponent), items: [product]))
         onStateChanged?()
         return id
     }
@@ -445,7 +445,7 @@ final class ActionServer: AppEngineProtocol {
     private func afterCreating(_ output: FileOps.Output, _ config: AppConfig) {
         let url = output.url
         let undoID = recordNewFile(output)
-        let created = "已新建「\(url.lastPathComponent)」"
+        let created = L10n.text("已新建「%@」", url.lastPathComponent)
         if config.autoRenameNewFile {
             RenameBridge.begin(url) { outcome in
                 if case .stopped(let reason) = outcome { self.show(.info, created, reason) }
@@ -462,15 +462,15 @@ final class ActionServer: AppEngineProtocol {
 
     private func open(_ urls: [URL], inApp id: String?) {
         guard let app = ConfigStore.load().openInApps.first(where: { $0.id == id }) else {
-            return show(.failure, "没能打开", "设置里已经没有这个 App 了")
+            return show(.failure, L10n.text("没能打开"), L10n.text("设置里已经没有这个 App 了"))
         }
         guard let appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: app.bundleID) else {
-            return show(.failure, "没能打开", "这台电脑上没有安装 \(app.name)")
+            return show(.failure, L10n.text("没能打开"), L10n.text("这台电脑上没有安装 %@", app.name))
         }
         // 所有 App 都是把路径直接交给它：已经开着的终端会新开标签页，不会再启动一份
         NSWorkspace.shared.open(urls, withApplicationAt: appURL, configuration: .init()) { _, error in
             guard let error else { return }
-            DispatchQueue.main.async { self.show(.failure, "没能用 \(app.name) 打开", Problem(error).reason) }
+            DispatchQueue.main.async { self.show(.failure, L10n.text("没能用 %@ 打开", app.name), Problem(error).reason) }
         }
     }
 
@@ -481,8 +481,8 @@ final class ActionServer: AppEngineProtocol {
             recordFolderUsage(path, kind: .open)
             return
         }
-        show(.failure, "没能打开「\(url.lastPathComponent)」",
-             FileOps.Item(url) == .missing ? "这个文件夹已经不在了" : "访达没有响应")
+        show(.failure, L10n.text("没能打开「%@」", url.lastPathComponent),
+             FileOps.Item(url) == .missing ? L10n.text("这个文件夹已经不在了") : L10n.text("访达没有响应"))
     }
 
     // MARK: - 移动 / 复制 / 剪切 / 粘贴
@@ -490,18 +490,18 @@ final class ActionServer: AppEngineProtocol {
     private func transfer(_ sources: [URL], to path: String?, _ mode: FileOps.Mode) {
         guard let path, !sources.isEmpty else { return }
         transfer(sources, to: URL(fileURLWithPath: path, isDirectory: true), mode,
-                 mode == .copy ? "复制" : "移动")
+                 mode == .copy ? L10n.text("复制") : L10n.text("移动"))
     }
 
     private func transfer(_ sources: [URL], to folder: URL, _ mode: FileOps.Mode, _ verb: String,
                           expected: [String: FileIdentity]? = nil,
                           then finish: @escaping (TransferReport) -> Void = { _ in }) {
-        inBackground("正在\(verb)到「\(folder.lastPathComponent)」") {
+        inBackground(L10n.text("正在%@到「%@」", verb, folder.lastPathComponent)) {
             var report = TransferReport(verb: verb, folder: folder)
             for source in sources {
                 let required = expected?[source.path]
                 if expected != nil, required == nil {
-                    report.failed.append((source, Problem(reason: "剪切记录已变化，请重新剪切", isGone: true)))
+                    report.failed.append((source, Problem(reason: L10n.text("剪切记录已变化，请重新剪切"), isGone: true)))
                     continue
                 }
                 func remember(_ url: URL, _ identity: FileIdentity, _ snapshot: FileSnapshot?) {
@@ -563,10 +563,10 @@ final class ActionServer: AppEngineProtocol {
         } else {
             let items = report.copies
             guard !items.isEmpty else { return nil }
-            let place = "「\(report.folder.lastPathComponent)」"
+            let place = L10n.text("「%@」", report.folder.lastPathComponent)
             let title = items.count == 1
-                ? "复制「\(items[0].url.lastPathComponent)」到\(place)"
-                : "复制 \(items.count) 项到\(place)"
+                ? L10n.text("复制「%@」到%@", items[0].url.lastPathComponent, place)
+                : L10n.text("复制 %@ 项到%@", items.count, place)
             transaction = .products(kind: .copy, title: title, items: items)
         }
         let id = UndoCenter.shared.record(transaction)
@@ -578,25 +578,25 @@ final class ActionServer: AppEngineProtocol {
         guard !urls.isEmpty else { return }
         let files = urls.compactMap(FileSelection.init)
         guard files.count == urls.count else {
-            return show(.failure, "无法核实选中的文件，请重新选择")
+            return show(.failure, L10n.text("无法核实选中的文件，请重新选择"))
         }
         saveCut(files) {
-            self.show(.success, urls.count == 1 ? "已剪切「\(urls[0].lastPathComponent)」" : "已剪切 \(urls.count) 项",
-                      "到目标文件夹里右键，选「粘贴到此处」")
+            self.show(.success, urls.count == 1 ? L10n.text("已剪切「%@」", urls[0].lastPathComponent) : L10n.text("已剪切 %@ 项", urls.count),
+                      L10n.text("到目标文件夹里右键，选「粘贴到此处」"))
         }
     }
 
     private func cancelCut() {
-        saveCut([]) { self.show(.success, "已取消剪切", "文件都还在原来的位置") }
+        saveCut([]) { self.show(.success, L10n.text("已取消剪切"), L10n.text("文件都还在原来的位置")) }
     }
 
     private func paste(into folder: URL?) {
         guard let folder, let board = ConfigStore.readCutBoard(), !board.files.isEmpty else {
-            return show(.info, cutPaths.isEmpty ? "没有剪切过的文件" : "旧的剪切记录无法核实，请重新剪切")
+            return show(.info, cutPaths.isEmpty ? L10n.text("没有剪切过的文件") : L10n.text("旧的剪切记录无法核实，请重新剪切"))
         }
         let urls = board.files.map { URL(fileURLWithPath: $0.path) }
         let identities = Dictionary(board.files.map { ($0.path, $0.identity) }, uniquingKeysWith: { first, _ in first })
-        transfer(urls, to: folder, .move, "粘贴", expected: identities) { report in
+        transfer(urls, to: folder, .move, L10n.text("粘贴"), expected: identities) { report in
             guard ConfigStore.readCutBoard()?.id == board.id else { return }
             let retry = Set(report.failed.filter { !$0.problem.isGone }.map(\.source.path))
             self.saveCut(board.files.filter { retry.contains($0.path) }) {}
@@ -609,7 +609,7 @@ final class ActionServer: AppEngineProtocol {
             onStateChanged?()
             then()
         } catch {
-            show(.failure, "没能记住剪切的文件", Problem(error).reason)
+            show(.failure, L10n.text("没能记住剪切的文件"), Problem(error).reason)
         }
     }
 
@@ -617,7 +617,7 @@ final class ActionServer: AppEngineProtocol {
 
     private func compress(_ sources: [URL]) {
         guard !sources.isEmpty else { return }
-        inBackground("正在压缩") {
+        inBackground(L10n.text("正在压缩")) {
             Result { try Archive.compress(sources) }
         } then: { result in
             switch result {
@@ -626,22 +626,22 @@ final class ActionServer: AppEngineProtocol {
                 if let product = zip.undoItem {
                     undoID = UndoCenter.shared.record(.products(
                         kind: .compress,
-                        title: "压缩为「\(zip.url.lastPathComponent)」",
+                        title: L10n.text("压缩为「%@」", zip.url.lastPathComponent),
                         items: [product]))
                     self.onStateChanged?()
                 }
                 let notice = Notice(kind: .success,
-                                    title: "已压缩为「\(zip.url.lastPathComponent)」")
+                                    title: L10n.text("已压缩为「%@」", zip.url.lastPathComponent))
                 self.show(self.undoable(notice, id: undoID))
             case .failure(let error):
-                self.show(.failure, "没能压缩", Problem(error).reason)
+                self.show(.failure, L10n.text("没能压缩"), Problem(error).reason)
             }
         }
     }
 
     private func extract(_ zips: [URL]) {
         guard !zips.isEmpty else { return }
-        inBackground("正在解压") {
+        inBackground(L10n.text("正在解压")) {
             zips.map { zip in (zip, Result { try Archive.extract(zip) }) }
         } then: { (results: [(URL, Result<FileOps.Output, Error>)]) in
             let done = results.compactMap { try? $0.1.get() }
@@ -655,20 +655,20 @@ final class ActionServer: AppEngineProtocol {
                 if !items.isEmpty {
                     let firstSuccess = results.first { (try? $0.1.get()) != nil }?.0
                     let title = done.count == 1
-                        ? "解压「\(firstSuccess?.lastPathComponent ?? "压缩包")」"
-                        : "解压 \(done.count) 个压缩包"
+                        ? L10n.text("解压「%@」", firstSuccess?.lastPathComponent ?? L10n.text("压缩包"))
+                        : L10n.text("解压 %@ 个压缩包", done.count)
                     undoID = UndoCenter.shared.record(.products(kind: .extract, title: title, items: items))
                     self.onStateChanged?()
                 }
             }
             if !failed.isEmpty {
-                var notice = Notice.failure("解压", done: done.count, failed)
+                var notice = Notice.failure(L10n.text("解压"), done: done.count, failed)
                 notice = self.undoable(notice, id: undoID)
                 self.show(notice)
             } else {
                 let title = done.count == 1
-                    ? "已解压到「\(done[0].url.lastPathComponent)」"
-                    : "已解压 \(done.count) 个压缩包"
+                    ? L10n.text("已解压到「%@」", done[0].url.lastPathComponent)
+                    : L10n.text("已解压 %@ 个压缩包", done.count)
                 let notice = Notice(kind: .success, title: title)
                 self.show(self.undoable(notice, id: undoID))
             }
@@ -679,7 +679,7 @@ final class ActionServer: AppEngineProtocol {
 
     private func trash(_ urls: [URL]) {
         guard !urls.isEmpty else { return }
-        inBackground("正在移到废纸篓") {
+        inBackground(L10n.text("正在移到废纸篓")) {
             var trashed: [(source: URL, trashed: URL, identity: FileIdentity)] = []
             var failed: [(source: URL, problem: Problem)] = []
             for source in urls {
@@ -688,7 +688,7 @@ final class ActionServer: AppEngineProtocol {
                     if let trashedURL = result.trashed {
                         trashed.append((source, trashedURL, result.identity))
                     } else {
-                        failed.append((source, Problem(reason: "已经移到废纸篓，但系统没有返回落点，无法撤销")))
+                        failed.append((source, Problem(reason: L10n.text("已经移到废纸篓，但系统没有返回落点，无法撤销"))))
                     }
                 } catch {
                     failed.append((source, Problem(error)))
@@ -704,12 +704,12 @@ final class ActionServer: AppEngineProtocol {
                 self.onStateChanged?()
             }
             if failed.isEmpty {
-                let title = trashed.count == 1 ? "已移到废纸篓" : "已把 \(trashed.count) 项移到废纸篓"
+                let title = trashed.count == 1 ? L10n.text("已移到废纸篓") : L10n.text("已把 %@ 项移到废纸篓", trashed.count)
                 var notice = Notice(kind: .success, title: title)
                 notice = self.undoable(notice, id: undoID)
                 self.show(notice)
             } else {
-                var notice = Notice.failure("移到废纸篓", done: trashed.count,
+                var notice = Notice.failure(L10n.text("移到废纸篓"), done: trashed.count,
                                             failed.map { ($0.source.lastPathComponent, $0.problem) })
                 notice = self.undoable(notice, id: undoID)
                 self.show(notice)
@@ -724,13 +724,13 @@ final class ActionServer: AppEngineProtocol {
         guard !urls.isEmpty else { return }
         let selection = urls.compactMap(FileSelection.init)
         guard selection.count == urls.count else {
-            return show(.failure, "无法核实选中的文件", "请重新选择后再试")
+            return show(.failure, L10n.text("无法核实选中的文件"), L10n.text("请重新选择后再试"))
         }
         Dialogs.confirmDelete(urls) { self.deleteForever(selection) }
     }
 
     private func deleteForever(_ selection: [FileSelection]) {
-        inBackground("正在彻底删除") {
+        inBackground(L10n.text("正在彻底删除")) {
             selection.compactMap { item -> Notice.Failure? in
                 let url = URL(fileURLWithPath: item.path)
                 do {
@@ -742,9 +742,9 @@ final class ActionServer: AppEngineProtocol {
             }
         } then: { failed in
             if failed.isEmpty {
-                self.show(.success, selection.count == 1 ? "已彻底删除" : "已彻底删除 \(selection.count) 项")
+                self.show(.success, selection.count == 1 ? L10n.text("已彻底删除") : L10n.text("已彻底删除 %@ 项", selection.count))
             } else {
-                self.show(.failure("彻底删除", done: selection.count - failed.count, failed))
+                self.show(.failure(L10n.text("彻底删除"), done: selection.count - failed.count, failed))
             }
         }
     }
@@ -755,7 +755,7 @@ final class ActionServer: AppEngineProtocol {
         let pasteboard = NSPasteboard.general
         pasteboard.clearContents()
         pasteboard.writeObjects(lines.map { $0 as NSString })
-        show(.success, lines.count == 1 ? "已复制\(what)" : "已复制 \(lines.count) 个\(what)",
+        show(.success, lines.count == 1 ? L10n.text("已复制%@", what) : L10n.text("已复制 %@ 个%@", lines.count, what),
              lines.count == 1 ? lines[0] : nil)
     }
 
@@ -768,9 +768,9 @@ final class ActionServer: AppEngineProtocol {
         pasteboard.setString(lines.joined(separator: "\n"), forType: .string)
         recordLastPathFormat(format)
         let title = lines.count == 1
-            ? "已复制路径（\(format.shortLabel)）"
-            : "已复制 \(lines.count) 个路径（\(format.shortLabel)）"
-        let detail = lines.count == 1 ? lines[0] : "\(format.title)，共 \(lines.count) 条"
+            ? L10n.text("已复制路径（%@）", format.shortLabel)
+            : L10n.text("已复制 %@ 个路径（%@）", lines.count, format.shortLabel)
+        let detail = lines.count == 1 ? lines[0] : L10n.text("%@，共 %@ 条", format.title, lines.count)
         show(.success, title, detail)
     }
 
@@ -779,18 +779,18 @@ final class ActionServer: AppEngineProtocol {
         let pasteboard = NSPasteboard.general
         pasteboard.clearContents()
         pasteboard.writeObjects(urls.map { $0 as NSURL })
-        show(.success, "已复制 \(urls.count) 项，按 ⌘V 粘贴")
+        show(.success, L10n.text("已复制 %@ 项，按 ⌘V 粘贴", urls.count))
     }
 
     private func showInfo(_ urls: [URL]) {
         guard !urls.isEmpty else { return }
-        inBackground("正在统计") {
+        inBackground(L10n.text("正在统计")) {
             FileOps.summarize(urls)
         } then: { summary in
             let size = ByteCountFormatter.string(fromByteCount: summary.bytes, countStyle: .file)
-            let what = urls.count == 1 ? "「\(urls[0].lastPathComponent)」" : "选中的 \(urls.count) 项"
-            let inside = summary.folders == 0 ? nil : "\(summary.files) 个文件，\(summary.folders) 个文件夹"
-            self.show(.info, "\(what)共 \(size)", inside, seconds: 6)
+            let what = urls.count == 1 ? L10n.text("「%@」", urls[0].lastPathComponent) : L10n.text("选中的 %@ 项", urls.count)
+            let inside = summary.folders == 0 ? nil : L10n.text("%@ 个文件，%@ 个文件夹", summary.files, summary.folders)
+            self.show(.info, L10n.text("%@共 %@", what, size), inside, seconds: 6)
         }
     }
 
@@ -804,10 +804,10 @@ final class ActionServer: AppEngineProtocol {
                 failed.append((url.lastPathComponent, Problem(error)))
             }
         }
-        guard failed.isEmpty else { return show(.failure("更改", done: hidden + visible, failed)) }
-        let parts = [hidden > 0 ? "已隐藏 \(hidden) 项" : nil, visible > 0 ? "已取消隐藏 \(visible) 项" : nil]
-        show(.success, parts.compactMap { $0 }.joined(separator: "，"),
-             hidden > 0 ? "想再看到：小工具 → 切换显示隐藏文件" : nil)
+        guard failed.isEmpty else { return show(.failure(L10n.text("更改"), done: hidden + visible, failed)) }
+        let parts = [hidden > 0 ? L10n.text("已隐藏 %@ 项", hidden) : nil, visible > 0 ? L10n.text("已取消隐藏 %@ 项", visible) : nil]
+        show(.success, parts.compactMap { $0 }.joined(separator: L10n.text("，")),
+             hidden > 0 ? L10n.text("想再看到：小工具 → 切换显示隐藏文件") : nil)
     }
 
     /// 替用户按访达自带的 ⇧⌘. ，马上生效，窗口和正在进行的拷贝都不受影响
@@ -824,12 +824,12 @@ final class ActionServer: AppEngineProtocol {
             let period: CGKeyCode = 47
             if FinderBridge.press(period, [.maskCommand, .maskShift], onlyIfActive: false) {
                 // 用户自己也可能按过 ⇧⌘. ，这时偏好和眼前的不一致，所以不说现在是显示还是隐藏
-                return self.show(.success, "已切换显示隐藏文件", "在访达里按 ⇧⌘. 也可以")
+                return self.show(.success, L10n.text("已切换显示隐藏文件"), L10n.text("在访达里按 ⇧⌘. 也可以"))
             }
             // 没有辅助功能权限，按不了键，只能重启访达让它重新读偏好
             self.work.async { _ = Shell.run("/usr/bin/killall", ["Finder"]) }
-            self.show(.success, shown ? "隐藏文件不再显示" : "已显示隐藏文件",
-                      "访达重启了一次。允许「辅助功能」后就不用重启")
+            self.show(.success, shown ? L10n.text("隐藏文件不再显示") : L10n.text("已显示隐藏文件"),
+                      L10n.text("访达重启了一次。允许「辅助功能」后就不用重启"))
         }
     }
 
@@ -839,11 +839,11 @@ final class ActionServer: AppEngineProtocol {
         let request = ImageConvertRequest.decode(payload: payload) ?? ImageConvertRequest(preset: .jpg)
         let images = MediaFileClassifier.images(in: urls)
         guard !images.isEmpty else {
-            return show(.info, "请先选中图片", "支持 JPG、PNG、HEIC、WebP、TIFF、BMP、GIF")
+            return show(.info, L10n.text("请先选中图片"), L10n.text("支持 JPG、PNG、HEIC、WebP、TIFF、BMP、GIF"))
         }
         recordLastImageChoice(preset: request.preset, quality: request.quality)
         let title = request.preset == .compressStandard || request.preset == .compressSmall
-            ? "正在压缩图片" : "正在转换图片"
+            ? L10n.text("正在压缩图片") : L10n.text("正在转换图片")
         inBackgroundWithProgress(title) { progress in
             MediaOps.convertImages(images, request: request) { completed, total in
                 progress(total > 0 ? Double(completed) / Double(total) : 1)
@@ -864,34 +864,34 @@ final class ActionServer: AppEngineProtocol {
         if failed.isEmpty {
             if products.isEmpty {
                 if skipped.isEmpty {
-                    show(.info, "没有处理任何图片")
+                    show(.info, L10n.text("没有处理任何图片"))
                 } else {
-                    show(.info, "这些图片已经足够小", "没有生成更大的文件")
+                    show(.info, L10n.text("这些图片已经足够小"), L10n.text("没有生成更大的文件"))
                 }
                 return
             }
             let title: String
             switch request.preset {
-            case .jpg: title = "已转换 \(products.count) 张图片为 JPG"
-            case .png: title = "已转换 \(products.count) 张图片为 PNG"
-            case .heic: title = "已转换 \(products.count) 张图片为 HEIC"
-            case .compressStandard: title = "已压缩 \(products.count) 张图片"
-            case .compressSmall: title = "已压缩 \(products.count) 张图片"
+            case .jpg: title = L10n.text("已转换 %@ 张图片为 JPG", products.count)
+            case .png: title = L10n.text("已转换 %@ 张图片为 PNG", products.count)
+            case .heic: title = L10n.text("已转换 %@ 张图片为 HEIC", products.count)
+            case .compressStandard: title = L10n.text("已压缩 %@ 张图片", products.count)
+            case .compressSmall: title = L10n.text("已压缩 %@ 张图片", products.count)
             }
             let detail = skipped.isEmpty
                 ? nil
-                : "另外 \(skipped.count) 张已经足够小，没有生成更大的文件"
+                : L10n.text("另外 %@ 张已经足够小，没有生成更大的文件", skipped.count)
             let notice = Notice(kind: .success, title: title, detail: detail)
             show(undoable(notice, id: undoID))
             return
         }
 
-        let verb = request.preset == .compressStandard || request.preset == .compressSmall ? "压缩" : "转换"
+        let verb = request.preset == .compressStandard || request.preset == .compressSmall ? L10n.text("压缩") : L10n.text("转换")
         var notice = Notice.failure(verb, done: products.count,
                                     failed.map { ($0.source.lastPathComponent, $0.problem) })
         notice = undoable(notice, id: undoID)
         if !skipped.isEmpty {
-            let extra = "另外 \(skipped.count) 张已经足够小，没有生成更大的文件"
+            let extra = L10n.text("另外 %@ 张已经足够小，没有生成更大的文件", skipped.count)
             notice.detail = [notice.detail, extra].compactMap { $0 }.joined(separator: "\n")
         }
         show(notice)
@@ -900,9 +900,9 @@ final class ActionServer: AppEngineProtocol {
     private func mergePDFs(_ urls: [URL]) {
         let pdfs = MediaFileClassifier.pdfs(in: urls)
         guard pdfs.count >= 2 else {
-            return show(.info, "至少要选两份 PDF 才能合并")
+            return show(.info, L10n.text("至少要选两份 PDF 才能合并"))
         }
-        inBackgroundWithProgress("正在合并 PDF") { progress in
+        inBackgroundWithProgress(L10n.text("正在合并 PDF")) { progress in
             MediaOps.mergePDFs(pdfs) { completed, total in
                 progress(total > 0 ? Double(completed) / Double(total) : 1)
             }
@@ -912,11 +912,11 @@ final class ActionServer: AppEngineProtocol {
                 self.onStateChanged?()
                 let notice = Notice(
                     kind: .success,
-                    title: "已合并 \(pdfs.count) 份 PDF",
-                    detail: "共 \(merged.pageCount) 页，原文件保留")
+                    title: L10n.text("已合并 %@ 份 PDF", pdfs.count),
+                    detail: L10n.text("共 %@ 页，原文件保留", merged.pageCount))
                 self.show(self.undoable(notice, id: merged.undoID))
             case .failure(let problem):
-                self.show(.failure, "没能合并 PDF", problem.reason)
+                self.show(.failure, L10n.text("没能合并 PDF"), problem.reason)
                 if problem.isPrivacyBlock { Dialogs.showPrivacyGuide(for: pdfs[0]) }
             }
         }
@@ -927,10 +927,10 @@ final class ActionServer: AppEngineProtocol {
     private func handleBatchRenameExecute(_ notification: Notification) {
         guard let data = notification.userInfo?["data"] as? Data,
               let request = try? JSONDecoder().decode(BatchRenameExecuteRequest.self, from: data) else {
-            AppLog.write("批量改名请求读不懂，已忽略")
+            AppLog.write(L10n.text("批量改名请求读不懂，已忽略"))
             return
         }
-        let jobID = begin("正在批量改名")
+        let jobID = begin(L10n.text("正在批量改名"))
         work.async {
             defer { DispatchQueue.main.async { self.end(jobID) } }
             let urls = request.files.map { URL(fileURLWithPath: $0.path) }
@@ -938,19 +938,19 @@ final class ActionServer: AppEngineProtocol {
             guard plan.canExecute else {
                 let failed: [BatchRenameFinishPayload.FailedItem]
                 if plan.changedCount == 0 {
-                    failed = [.init(fileName: plan.items.first?.originalName ?? "未选择文件",
-                                    reason: "没有需要改名的文件")]
+                    failed = [.init(fileName: plan.items.first?.originalName ?? L10n.text("未选择文件"),
+                                    reason: L10n.text("没有需要改名的文件"))]
                 } else {
                     failed = plan.changedItems.map { item in
                         .init(fileName: item.originalName,
-                              reason: item.conflict?.message ?? "同批里有冲突，未执行")
+                              reason: item.conflict?.message ?? L10n.text("同批里有冲突，未执行"))
                     }
                 }
                 self.postBatchRenameFinish(requestID: request.requestID, succeededCount: 0,
                                            failedItems: failed, privacyBlockedPath: nil,
                                            permissionDeniedFolder: nil)
                 DispatchQueue.main.async {
-                    self.show(.failure, "没能批量改名", failed.first?.reason ?? "没有需要改名的文件")
+                    self.show(.failure, L10n.text("没能批量改名"), failed.first?.reason ?? L10n.text("没有需要改名的文件"))
                 }
                 return
             }
@@ -968,7 +968,7 @@ final class ActionServer: AppEngineProtocol {
                                                     reason: $0.problem.reason)
             }
             let effectiveFailedItems = failedItems.isEmpty && result.succeeded.isEmpty
-                ? [BatchRenameFinishPayload.FailedItem(fileName: "", reason: "没有需要改名的文件")]
+                ? [BatchRenameFinishPayload.FailedItem(fileName: "", reason: L10n.text("没有需要改名的文件"))]
                 : failedItems
             let privacyPath = result.privacyBlockedPath
             let permissionFolder = result.permissionDeniedFolder
@@ -990,17 +990,17 @@ final class ActionServer: AppEngineProtocol {
                                            permissionDeniedFolder: permissionFolder)
                 if effectiveFailedItems.isEmpty {
                     let title = result.succeeded.count == 1
-                        ? "已改名「\(result.succeeded[0].destination.lastPathComponent)」"
-                        : "已改名 \(result.succeeded.count) 项"
+                        ? L10n.text("已改名「%@」", result.succeeded[0].destination.lastPathComponent)
+                        : L10n.text("已改名 %@ 项", result.succeeded.count)
                     self.show(self.undoable(Notice(kind: .success, title: title), id: undoID))
                 } else {
                     let failures = result.failed.map { ($0.source.lastPathComponent, $0.problem) }
                     var notice: Notice
                     if failures.isEmpty {
-                        notice = Notice(kind: .failure, title: "没能批量改名",
+                        notice = Notice(kind: .failure, title: L10n.text("没能批量改名"),
                                         detail: effectiveFailedItems.first?.reason)
                     } else {
-                        notice = Notice.failure("改名", done: result.succeeded.count, failures)
+                        notice = Notice.failure(L10n.text("改名"), done: result.succeeded.count, failures)
                     }
                     notice = self.undoable(notice, id: undoID)
                     self.show(notice)

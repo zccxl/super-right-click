@@ -7,7 +7,7 @@ enum TemplateContent {
         case "txt":
             return Data()
         case "md":
-            return Data("# 标题\n\n".utf8)
+            return Data(L10n.text("# 标题\n\n").utf8)
         case "rtf":
             return Data("{\\rtf1\\ansi\\deff0{\\fonttbl{\\f0 Helvetica;}}\n\\f0\\fs24 \n}\n".utf8)
         case "docx", "xlsx", "pptx":

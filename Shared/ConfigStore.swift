@@ -33,14 +33,14 @@ enum ConfigStore {
             return fresh
         } catch {
             // 只是暂时读不到（权限、磁盘忙），先用备份顶着，不要写回去
-            AppLog.write("读取设置失败", error: error)
+            AppLog.write(L10n.text("读取设置失败"), error: error)
             return backup() ?? makeDefault()
         }
 
         if let (config, losses) = decode(data) {
             if losses > 0, let kept = keepDamaged(data) {
                 try? write(config)
-                report("设置文件里有 \(losses) 项读不懂，已经跳过。原文件留在 \(kept.lastPathComponent)")
+                report(L10n.text("设置文件里有 %@ 项读不懂，已经跳过。原文件留在 %@", losses, kept.lastPathComponent))
             }
             return config
         }
@@ -51,7 +51,7 @@ enum ConfigStore {
         // 留底没写成就先不动原文件
         if let kept {
             try? write(config)
-            report("设置文件损坏，已换回\(restored == nil ? "默认设置" : "上次保存的设置")。原文件留在 \(kept.lastPathComponent)")
+            report(L10n.text("设置文件损坏，已换回%@。原文件留在 %@", restored == nil ? L10n.text("默认设置") : L10n.text("上次保存的设置"), kept.lastPathComponent))
         }
         return config
     }
@@ -92,7 +92,7 @@ enum ConfigStore {
             try data.write(to: url, options: .atomic)
             return url
         } catch {
-            AppLog.write("损坏的设置没能留底", error: error)
+            AppLog.write(L10n.text("损坏的设置没能留底"), error: error)
             return nil
         }
     }
@@ -146,26 +146,33 @@ enum ConfigStore {
         )
     }
 
+    static let templateDefaults = [
+        TemplateItem(id: "tpl.txt", name: "文本文档", baseName: "新建文本文档", ext: "txt",
+                     symbol: "doc.plaintext", kind: .builtin, builtinKey: "txt"),
+        TemplateItem(id: "tpl.md", name: "Markdown", baseName: "新建Markdown", ext: "md",
+                     symbol: "chevron.left.forwardslash.chevron.right", kind: .builtin, builtinKey: "md"),
+        TemplateItem(id: "tpl.rtf", name: "RTF 文稿", baseName: "新建RTF文稿", ext: "rtf",
+                     symbol: "doc.text", kind: .builtin, builtinKey: "rtf"),
+        TemplateItem(id: "tpl.docx", name: "Word 文档", baseName: "新建Word文档", ext: "docx",
+                     symbol: "doc.richtext", kind: .builtin, builtinKey: "docx"),
+        TemplateItem(id: "tpl.xlsx", name: "Excel 表格", baseName: "新建Excel表格", ext: "xlsx",
+                     symbol: "tablecells", kind: .builtin, builtinKey: "xlsx"),
+        TemplateItem(id: "tpl.pptx", name: "PPT 演示文稿", baseName: "新建PPT演示文稿", ext: "pptx",
+                     symbol: "rectangle.stack", kind: .builtin, builtinKey: "pptx"),
+    ]
+
     static func defaultTemplates() -> [TemplateItem] {
-        [
-            TemplateItem(id: "tpl.txt", name: "文本文档", baseName: "新建文本文档", ext: "txt",
-                         symbol: "doc.plaintext", kind: .builtin, builtinKey: "txt"),
-            TemplateItem(id: "tpl.md", name: "Markdown", baseName: "新建Markdown", ext: "md",
-                         symbol: "chevron.left.forwardslash.chevron.right", kind: .builtin, builtinKey: "md"),
-            TemplateItem(id: "tpl.rtf", name: "RTF 文稿", baseName: "新建RTF文稿", ext: "rtf",
-                         symbol: "doc.text", kind: .builtin, builtinKey: "rtf"),
-            TemplateItem(id: "tpl.docx", name: "Word 文档", baseName: "新建Word文档", ext: "docx",
-                         symbol: "doc.richtext", kind: .builtin, builtinKey: "docx"),
-            TemplateItem(id: "tpl.xlsx", name: "Excel 表格", baseName: "新建Excel表格", ext: "xlsx",
-                         symbol: "tablecells", kind: .builtin, builtinKey: "xlsx"),
-            TemplateItem(id: "tpl.pptx", name: "PPT 演示文稿", baseName: "新建PPT演示文稿", ext: "pptx",
-                         symbol: "rectangle.stack", kind: .builtin, builtinKey: "pptx"),
-        ]
+        templateDefaults.map { item in
+            var localized = item
+            localized.name = L10n.text(item.name)
+            localized.baseName = L10n.text(item.baseName)
+            return localized
+        }
     }
 
     static func defaultOpenApps() -> [OpenInApp] {
         let presets: [(id: String, name: String, symbol: String, bundleID: String, category: String)] = [
-            ("terminal", "终端", "terminal", "com.apple.Terminal", "terminal"),
+            ("terminal", L10n.text("终端"), "terminal", "com.apple.Terminal", "terminal"),
             ("iterm2", "iTerm2", "terminal", "com.googlecode.iterm2", "terminal"),
             ("ghostty", "Ghostty", "terminal", "com.mitchellh.ghostty", "terminal"),
             ("warp", "Warp", "terminal", "dev.warp.Warp-Stable", "terminal"),
@@ -178,10 +185,12 @@ enum ConfigStore {
         }
     }
 
+    static let folderDefaults = [("桌面", "Desktop"), ("下载", "Downloads"), ("文稿", "Documents")]
+
     static func defaultFolders() -> [FolderItem] {
         let home = FileManager.default.homeDirectoryForCurrentUser
-        return [("桌面", "Desktop"), ("下载", "Downloads"), ("文稿", "Documents")]
-            .map { FolderItem(id: "folder." + $0.1, name: $0.0, path: home.appendingPathComponent($0.1).path) }
+        return folderDefaults
+            .map { FolderItem(id: "folder." + $0.1, name: L10n.text($0.0), path: home.appendingPathComponent($0.1).path) }
             .filter { !$0.isMissing }
     }
 }

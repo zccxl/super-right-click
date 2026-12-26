@@ -7,11 +7,11 @@ struct OpenInPane: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                PrismPageHeader(title: "打开方式",
-                                subtitle: "指定主力终端和主力编辑器后，在快捷面板敲 T 或 E 即可一键直达。")
+                PrismPageHeader(title: L10n.text("打开方式"),
+                                subtitle: L10n.text("指定主力终端和主力编辑器后，在快捷面板敲 T 或 E 即可一键直达。"))
 
-                section("用终端打开", category: "terminal", keyHint: "T")
-                section("用编辑器打开", category: "editor", keyHint: "E")
+                section(L10n.text("用终端打开"), category: "terminal", keyHint: "T")
+                section(L10n.text("用编辑器打开"), category: "editor", keyHint: "E")
             }
             .padding(20)
         }
@@ -38,20 +38,20 @@ struct OpenInPane: View {
             HStack(spacing: 10) {
                 RowLabel(
                     title: item.name,
-                    detail: isPrimary ? "主力\(category == "terminal" ? "终端" : "编辑器") · 快捷面板按 \(keyHint) 直达" : nil,
+                    detail: isPrimary ? L10n.text("主力%@ · 快捷面板按 %@ 直达", category == "terminal" ? L10n.text("终端") : L10n.text("编辑器"), keyHint) : nil,
                     icon: icon
                 )
                 Spacer(minLength: 10)
                 if item.isEnabled {
                     if isPrimary {
-                        Text("主力")
+                        Text(L10n.text("主力"))
                             .font(.system(size: 11, weight: .semibold))
                             .foregroundStyle(PrismUI.cyan)
                             .padding(.horizontal, 8)
                             .padding(.vertical, 3)
                             .background(PrismUI.markBg, in: Capsule())
                     } else {
-                        Button("设为主力") {
+                        Button(L10n.text("设为主力")) {
                             if category == "terminal" {
                                 model.config.primaryTerminalID = item.id
                             } else {
@@ -68,7 +68,7 @@ struct OpenInPane: View {
             HStack {
                 RowLabel(title: item.name, icon: MenuIconFactory.symbol("app.dashed", MenuIconFactory.gray, size: 20))
                 Spacer()
-                Text("未安装")
+                Text(L10n.text("未安装"))
                     .font(.system(size: 12))
                     .foregroundStyle(PrismUI.muted)
             }

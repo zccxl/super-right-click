@@ -96,11 +96,11 @@ final class UndoCenter {
         stateLock.lock()
         guard let tx = transaction else {
             stateLock.unlock()
-            return .failure(Problem(reason: "没有可撤销的操作"))
+            return .failure(Problem(reason: L10n.text("没有可撤销的操作")))
         }
         guard expectedID == nil || expectedID == transactionID else {
             stateLock.unlock()
-            return .failure(Problem(reason: "可撤销的操作已更新，请重新查看"))
+            return .failure(Problem(reason: L10n.text("可撤销的操作已更新，请重新查看")))
         }
         let gen = transactionID
         stateLock.unlock()
@@ -122,18 +122,18 @@ final class UndoCenter {
     private static func title(for transaction: Transaction) -> String {
         switch transaction {
         case .transfer(let verb, let folder, let items):
-            let place = "「\(folder.lastPathComponent)」"
+            let place = L10n.text("「%@」", folder.lastPathComponent)
             if items.count == 1 {
-                return "\(verb)「\(items[0].source.lastPathComponent)」到\(place)"
+                return L10n.text("%@「%@」到%@", verb, items[0].source.lastPathComponent, place)
             }
-            return "\(verb) \(items.count) 项到\(place)"
+            return L10n.text("%@ %@ 项到%@", verb, items.count, place)
         case .products(_, let title, _):
             return title
         case .batchRename(let items):
-            return "批量改名 \(items.count) 项"
+            return L10n.text("批量改名 %@ 项", items.count)
         case .trash(let items):
-            if items.count == 1 { return "移到废纸篓「\(items[0].source.lastPathComponent)」" }
-            return "移到废纸篓 \(items.count) 项"
+            if items.count == 1 { return L10n.text("移到废纸篓「%@」", items[0].source.lastPathComponent) }
+            return L10n.text("移到废纸篓 %@ 项", items.count)
         }
     }
 
@@ -157,11 +157,11 @@ final class UndoCenter {
         for item in items {
             let name = item.source.lastPathComponent
             guard let current = FileIdentity.capture(item.destination) else {
-                failures.append("「\(name)」已经不在了")
+                failures.append(L10n.text("「%@」已经不在了", name))
                 continue
             }
             guard current.sameFile(as: item.identity) else {
-                failures.append("「\(name)」已经被别的文件替换了，没有动它")
+                failures.append(L10n.text("「%@」已经被别的文件替换了，没有动它", name))
                 continue
             }
             if let existing = FileIdentity.capture(item.source) {
@@ -169,7 +169,7 @@ final class UndoCenter {
                     succeeded += 1
                     continue
                 }
-                failures.append("原位置已经有同名文件「\(name)」了，没有覆盖")
+                failures.append(L10n.text("原位置已经有同名文件「%@」了，没有覆盖", name))
                 remaining.append(item)
                 continue
             }
@@ -178,7 +178,7 @@ final class UndoCenter {
                 succeeded += 1
             } catch {
                 let problem = Problem(error)
-                failures.append("「\(name)」没能移回：\(problem.reason)")
+                failures.append(L10n.text("「%@」没能移回：%@", name, problem.reason))
                 remaining.append(item)
             }
         }
@@ -186,16 +186,16 @@ final class UndoCenter {
         if remaining.isEmpty {
             updateTransaction(nil, ifGenerationMatches: generation)
             if failures.isEmpty {
-                let message = succeeded == 1 ? "已移回「\(items[0].source.lastPathComponent)」" : "已移回 \(succeeded) 项"
+                let message = succeeded == 1 ? L10n.text("已移回「%@」", items[0].source.lastPathComponent) : L10n.text("已移回 %@ 项", succeeded)
                 return .success(message)
             }
-            let prefix = succeeded > 0 ? "已移回 \(succeeded) 项；" : ""
-            return .failure(Problem(reason: prefix + failures.joined(separator: "；")))
+            let prefix = succeeded > 0 ? L10n.text("已移回 %@ 项；", succeeded) : ""
+            return .failure(Problem(reason: prefix + failures.joined(separator: L10n.text("；"))))
         }
         updateTransaction(.transfer(verb: verb, folder: folder, items: remaining),
                           ifGenerationMatches: generation)
-        let prefix = succeeded > 0 ? "已移回 \(succeeded) 项；" : ""
-        return .failure(Problem(reason: prefix + failures.joined(separator: "；")))
+        let prefix = succeeded > 0 ? L10n.text("已移回 %@ 项；", succeeded) : ""
+        return .failure(Problem(reason: prefix + failures.joined(separator: L10n.text("；"))))
     }
 
     // MARK: - 复制 / 生成产物
@@ -215,11 +215,11 @@ final class UndoCenter {
                 continue
             }
             guard current.sameFile(as: item.identity) else {
-                refused.append("「\(name)」已经被别的文件替换了，没有删除")
+                refused.append(L10n.text("「%@」已经被别的文件替换了，没有删除", name))
                 continue
             }
             guard current.unchangedContent(comparedTo: item.identity) else {
-                refused.append("「\(name)」已经被修改过，没有删除")
+                refused.append(L10n.text("「%@」已经被修改过，没有删除", name))
                 continue
             }
             // 已经有改动的目录不移动，避免打断它的使用者。移入隔离区后再核对一次。
@@ -227,7 +227,7 @@ final class UndoCenter {
                 do {
                     try item.snapshot.validate(item.url)
                 } catch {
-                    refused.append("无法确认「\(name)」的内容未变，已保留整个文件夹")
+                    refused.append(L10n.text("无法确认「%@」的内容未变，已保留整个文件夹", name))
                     continue
                 }
             }
@@ -239,7 +239,7 @@ final class UndoCenter {
                 removed += 1
             } catch {
                 let problem = Problem(error)
-                retryableFailures.append("「\(name)」没能移到废纸篓：\(problem.reason)")
+                retryableFailures.append(L10n.text("「%@」没能移到废纸篓：%@", name, problem.reason))
                 remaining.append(item)
             }
         }
@@ -250,39 +250,39 @@ final class UndoCenter {
                 return .success(productSuccessMessage(kind: kind, removed: removed,
                                                       alreadyGone: alreadyGone, items: items))
             }
-            let prefix = removed > 0 ? "已回收 \(removed) 项；" : ""
-            return .failure(Problem(reason: prefix + refused.joined(separator: "；")))
+            let prefix = removed > 0 ? L10n.text("已回收 %@ 项；", removed) : ""
+            return .failure(Problem(reason: prefix + refused.joined(separator: L10n.text("；"))))
         }
         updateTransaction(.products(kind: kind, title: title, items: remaining),
                           ifGenerationMatches: generation)
         let all = refused + retryableFailures
-        let prefix = removed > 0 ? "已回收 \(removed) 项；" : ""
-        return .failure(Problem(reason: prefix + all.joined(separator: "；")))
+        let prefix = removed > 0 ? L10n.text("已回收 %@ 项；", removed) : ""
+        return .failure(Problem(reason: prefix + all.joined(separator: L10n.text("；"))))
     }
 
     private func productSuccessMessage(kind: ProductKind, removed: Int, alreadyGone: Int,
                                        items: [ProductItem]) -> String {
         if removed == 0, alreadyGone > 0 {
             switch kind {
-            case .newFile: return "新建的文件已经不在了"
-            case .copy: return "复制的文件已经不在了"
-            default: return "产物已经不在了"
+            case .newFile: return L10n.text("新建的文件已经不在了")
+            case .copy: return L10n.text("复制的文件已经不在了")
+            default: return L10n.text("产物已经不在了")
             }
         }
         let name = items.first?.url.lastPathComponent ?? ""
         switch kind {
         case .copy:
-            return removed == 1 ? "已撤销复制的「\(name)」" : "已撤销复制的 \(removed) 项"
+            return removed == 1 ? L10n.text("已撤销复制的「%@」", name) : L10n.text("已撤销复制的 %@ 项", removed)
         case .compress:
-            return removed == 1 ? "已撤销压缩，回收了「\(name)」" : "已撤销压缩，回收了 \(removed) 项"
+            return removed == 1 ? L10n.text("已撤销压缩，回收了「%@」", name) : L10n.text("已撤销压缩，回收了 %@ 项", removed)
         case .extract:
-            return removed == 1 ? "已撤销解压，回收了「\(name)」" : "已撤销解压，回收了 \(removed) 项"
+            return removed == 1 ? L10n.text("已撤销解压，回收了「%@」", name) : L10n.text("已撤销解压，回收了 %@ 项", removed)
         case .convertImages:
-            return "已撤销图片处理，回收了 \(removed) 项"
+            return L10n.text("已撤销图片处理，回收了 %@ 项", removed)
         case .mergePDFs:
-            return removed == 1 ? "已撤销 PDF 合并，回收了「\(name)」" : "已撤销 PDF 合并，回收了 \(removed) 项"
+            return removed == 1 ? L10n.text("已撤销 PDF 合并，回收了「%@」", name) : L10n.text("已撤销 PDF 合并，回收了 %@ 项", removed)
         case .newFile:
-            return removed == 1 ? "已撤销新建的「\(name)」" : "已撤销新建的 \(removed) 项"
+            return removed == 1 ? L10n.text("已撤销新建的「%@」", name) : L10n.text("已撤销新建的 %@ 项", removed)
         }
     }
 
@@ -297,11 +297,11 @@ final class UndoCenter {
         for item in items {
             let name = item.newURL.lastPathComponent
             guard let current = FileIdentity.capture(item.newURL) else {
-                failures.append("「\(name)」已经不在了")
+                failures.append(L10n.text("「%@」已经不在了", name))
                 continue
             }
             guard current.sameFile(as: item.identity) else {
-                failures.append("「\(name)」已经被别的文件替换了，没有动它")
+                failures.append(L10n.text("「%@」已经被别的文件替换了，没有动它", name))
                 continue
             }
             let request = FileOps.RenameRequest(source: item.newURL, destination: item.oldURL,
@@ -315,7 +315,7 @@ final class UndoCenter {
         for failure in result.failed {
             let key = failure.source.standardizedFileURL.path
             guard let item = requestItems[key] else { continue }
-            failures.append("「\(item.newURL.lastPathComponent)」没能恢复原名：\(failure.problem.reason)")
+            failures.append(L10n.text("「%@」没能恢复原名：%@", item.newURL.lastPathComponent, failure.problem.reason))
             if !failure.problem.isGone { remaining.append(item) }
         }
         let handled = Set(result.succeeded.map { $0.source.standardizedFileURL.path })
@@ -330,16 +330,16 @@ final class UndoCenter {
             updateTransaction(nil, ifGenerationMatches: generation)
             if failures.isEmpty {
                 let message = succeeded == 1
-                    ? "已恢复「\(items[0].oldURL.lastPathComponent)」原名"
-                    : "已恢复 \(succeeded) 项原名"
+                    ? L10n.text("已恢复「%@」原名", items[0].oldURL.lastPathComponent)
+                    : L10n.text("已恢复 %@ 项原名", succeeded)
                 return .success(message)
             }
-            let prefix = succeeded > 0 ? "已恢复 \(succeeded) 项原名；" : ""
-            return .failure(Problem(reason: prefix + failures.joined(separator: "；")))
+            let prefix = succeeded > 0 ? L10n.text("已恢复 %@ 项原名；", succeeded) : ""
+            return .failure(Problem(reason: prefix + failures.joined(separator: L10n.text("；"))))
         }
         updateTransaction(.batchRename(items: remaining), ifGenerationMatches: generation)
-        let prefix = succeeded > 0 ? "已恢复 \(succeeded) 项原名；" : ""
-        return .failure(Problem(reason: prefix + failures.joined(separator: "；")))
+        let prefix = succeeded > 0 ? L10n.text("已恢复 %@ 项原名；", succeeded) : ""
+        return .failure(Problem(reason: prefix + failures.joined(separator: L10n.text("；"))))
     }
 
     // MARK: - 移到废纸篓
@@ -352,11 +352,11 @@ final class UndoCenter {
         for item in items {
             let name = item.source.lastPathComponent
             guard let current = FileIdentity.capture(item.trashedURL) else {
-                failures.append("「\(name)」已经不在废纸篓里了")
+                failures.append(L10n.text("「%@」已经不在废纸篓里了", name))
                 continue
             }
             guard current.sameFile(as: item.identity) else {
-                failures.append("废纸篓里的「\(name)」已经被别的文件替换了，没有动它")
+                failures.append(L10n.text("废纸篓里的「%@」已经被别的文件替换了，没有动它", name))
                 continue
             }
             if let existing = FileIdentity.capture(item.source) {
@@ -364,7 +364,7 @@ final class UndoCenter {
                     succeeded += 1
                     continue
                 }
-                failures.append("原位置已经有同名文件「\(name)」了，没有覆盖")
+                failures.append(L10n.text("原位置已经有同名文件「%@」了，没有覆盖", name))
                 remaining.append(item)
                 continue
             }
@@ -374,12 +374,12 @@ final class UndoCenter {
             } catch {
                 let problem = Problem(error)
                 if problem.isGone {
-                    failures.append("「\(name)」已经不在废纸篓里了")
+                    failures.append(L10n.text("「%@」已经不在废纸篓里了", name))
                 } else {
                     let hint = problem.isPrivacyBlock || problem == .noPermission
-                        ? "。可以在「系统设置 → 隐私与安全性 → 完整磁盘访问权限」里允许超右，或打开废纸篓手动拖回"
+                        ? L10n.text("。可以在「系统设置 → 隐私与安全性 → 完整磁盘访问权限」里允许超右，或打开废纸篓手动拖回")
                         : ""
-                    failures.append("「\(name)」没能移回原处：\(problem.reason)\(hint)")
+                    failures.append(L10n.text("「%@」没能移回原处：%@%@", name, problem.reason, hint))
                     remaining.append(item)
                 }
             }
@@ -388,14 +388,14 @@ final class UndoCenter {
         if remaining.isEmpty {
             updateTransaction(nil, ifGenerationMatches: generation)
             if failures.isEmpty {
-                let message = succeeded == 1 ? "已移回「\(items[0].source.lastPathComponent)」" : "已移回 \(succeeded) 项"
+                let message = succeeded == 1 ? L10n.text("已移回「%@」", items[0].source.lastPathComponent) : L10n.text("已移回 %@ 项", succeeded)
                 return .success(message)
             }
-            let prefix = succeeded > 0 ? "已移回 \(succeeded) 项；" : ""
-            return .failure(Problem(reason: prefix + failures.joined(separator: "；")))
+            let prefix = succeeded > 0 ? L10n.text("已移回 %@ 项；", succeeded) : ""
+            return .failure(Problem(reason: prefix + failures.joined(separator: L10n.text("；"))))
         }
         updateTransaction(.trash(items: remaining), ifGenerationMatches: generation)
-        let prefix = succeeded > 0 ? "已移回 \(succeeded) 项；" : ""
-        return .failure(Problem(reason: prefix + failures.joined(separator: "；")))
+        let prefix = succeeded > 0 ? L10n.text("已移回 %@ 项；", succeeded) : ""
+        return .failure(Problem(reason: prefix + failures.joined(separator: L10n.text("；"))))
     }
 }

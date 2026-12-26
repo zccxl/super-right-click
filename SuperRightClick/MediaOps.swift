@@ -112,11 +112,11 @@ enum MediaOps {
 
     private static func imageTransactionTitle(_ preset: ImageProcessPreset, count: Int) -> String {
         switch preset {
-        case .jpg: return "转换 \(count) 张图片为 JPG"
-        case .png: return "转换 \(count) 张图片为 PNG"
-        case .heic: return "转换 \(count) 张图片为 HEIC"
-        case .compressStandard: return "标准压缩 \(count) 张图片"
-        case .compressSmall: return "更小体积压缩 \(count) 张图片"
+        case .jpg: return L10n.text("转换 %@ 张图片为 JPG", count)
+        case .png: return L10n.text("转换 %@ 张图片为 PNG", count)
+        case .heic: return L10n.text("转换 %@ 张图片为 HEIC", count)
+        case .compressStandard: return L10n.text("标准压缩 %@ 张图片", count)
+        case .compressSmall: return L10n.text("更小体积压缩 %@ 张图片", count)
         }
     }
 
@@ -125,7 +125,7 @@ enum MediaOps {
         guard let source = CGImageSourceCreateWithURL(
             url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
             CGImageSourceGetCount(source) > 0 else {
-            throw Problem(reason: "「\(url.lastPathComponent)」打不开，可能不是支持的图片格式")
+            throw Problem(reason: L10n.text("「%@」打不开，可能不是支持的图片格式", url.lastPathComponent))
         }
         let sourceProperties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any] ?? [:]
         let split = FileOps.splitName(url)
@@ -135,7 +135,7 @@ enum MediaOps {
 
         guard let image = CGImageSourceCreateImageAtIndex(
             source, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary) else {
-            throw Problem(reason: "「\(url.lastPathComponent)」解码失败")
+            throw Problem(reason: L10n.text("「%@」解码失败", url.lastPathComponent))
         }
         let plan = formatPlan(for: url, preset: request.preset, properties: sourceProperties,
                               imageHasAlpha: hasAlpha(image))
@@ -154,7 +154,7 @@ enum MediaOps {
         let product = try encodeCompressed(image: image, attempts: attempts, orientation: orientation,
                                            base: split.base, in: folder, originalSize: originalSize)
         if let product { return .product(product) }
-        return .skipped("已经足够小，没有生成更大的文件")
+        return .skipped(L10n.text("已经足够小，没有生成更大的文件"))
     }
 
     private static func formatPlan(for url: URL, preset: ImageProcessPreset,
@@ -257,7 +257,7 @@ enum MediaOps {
                     guard size < originalSize else { continue }
                     return try FileOps.publish(temporary, base: base, ext: attempt.format.ext, in: folder)
                 }
-                if !encoded { throw lastFailure ?? Problem(reason: "图片编码失败") }
+                if !encoded { throw lastFailure ?? Problem(reason: L10n.text("图片编码失败")) }
                 return nil
             }
         } catch {
@@ -268,11 +268,11 @@ enum MediaOps {
     private static func encode(_ image: CGImage, to url: URL, type: CFString,
                                properties: [CFString: Any]) throws {
         guard let destination = CGImageDestinationCreateWithURL(url as CFURL, type, 1, nil) else {
-            throw Problem(reason: "这个格式暂时写不出来")
+            throw Problem(reason: L10n.text("这个格式暂时写不出来"))
         }
         CGImageDestinationAddImage(destination, image, properties as CFDictionary)
         guard CGImageDestinationFinalize(destination) else {
-            throw Problem(reason: "图片写出失败")
+            throw Problem(reason: L10n.text("图片写出失败"))
         }
     }
 
@@ -553,12 +553,12 @@ enum MediaOps {
         -> Result<PDFMergeResult, Problem> {
         let pdfs = MediaFileClassifier.pdfs(in: urls)
         guard pdfs.count >= 2 else {
-            return .failure(Problem(reason: "至少要选两份 PDF 才能合并"))
+            return .failure(Problem(reason: L10n.text("至少要选两份 PDF 才能合并")))
         }
         let first = pdfs[0]
         let folder = first.deletingLastPathComponent()
         if (try? folder.resourceValues(forKeys: [.volumeIsReadOnlyKey]))?.volumeIsReadOnly == true {
-            return .failure(Problem(reason: "这个磁盘是只读的，换到可写文件夹再合并"))
+            return .failure(Problem(reason: L10n.text("这个磁盘是只读的，换到可写文件夹再合并")))
         }
         if FileOps.isReadOnly(folder) {
             return .failure(.cannotWrite(folder))
@@ -584,7 +584,7 @@ enum MediaOps {
         for document in documents {
             for pageIndex in 0..<document.pageCount {
                 guard let page = document.page(at: pageIndex) else {
-                    return .failure(Problem(reason: "读取 PDF 页面失败，没能合并"))
+                    return .failure(Problem(reason: L10n.text("读取 PDF 页面失败，没能合并")))
                 }
                 output.insert(page, at: output.pageCount)
                 let percent = 20 + output.pageCount * 65 / max(totalPages, 1)
@@ -595,15 +595,15 @@ enum MediaOps {
             }
         }
         guard output.pageCount == totalPages else {
-            return .failure(Problem(reason: "合并后的页数不对，已取消"))
+            return .failure(Problem(reason: L10n.text("合并后的页数不对，已取消")))
         }
 
-        let base = FileOps.splitName(first).base + "-合并"
+        let base = FileOps.splitName(first).base + L10n.text("-合并")
         let published: FileOps.Output
         do {
             published = try FileOps.staged(in: folder) { temporary in
                 guard output.write(to: temporary) else {
-                    throw Problem(reason: "没能写入合并后的 PDF")
+                    throw Problem(reason: L10n.text("没能写入合并后的 PDF"))
                 }
                 return try FileOps.publish(temporary, base: base, ext: "pdf", in: folder)
             }
@@ -614,7 +614,7 @@ enum MediaOps {
         var undoID: String?
         if let item = published.undoItem {
             undoID = UndoCenter.shared.record(.products(
-                kind: .mergePDFs, title: "合并 \(pdfs.count) 份 PDF", items: [item]))
+                kind: .mergePDFs, title: L10n.text("合并 %@ 份 PDF", pdfs.count), items: [item]))
         }
         progress?(progressTotal, progressTotal)
         FinderBridge.revealIfFinderActive([published.url])
@@ -623,17 +623,17 @@ enum MediaOps {
 
     private static func loadMergeablePDF(_ url: URL) -> Result<PDFDocument, Problem> {
         guard FileOps.Item(url, followLinks: false) != .missing else {
-            return .failure(Problem(reason: "「\(url.lastPathComponent)」已经不在了", isGone: true))
+            return .failure(Problem(reason: L10n.text("「%@」已经不在了", url.lastPathComponent), isGone: true))
         }
         guard let document = PDFDocument(url: url) else {
-            return .failure(Problem(reason: "「\(url.lastPathComponent)」打不开，可能已经损坏"))
+            return .failure(Problem(reason: L10n.text("「%@」打不开，可能已经损坏", url.lastPathComponent)))
         }
         if document.isLocked || (document.isEncrypted && !document.unlock(withPassword: "")) {
             return .failure(Problem(
-                reason: "「\(url.lastPathComponent)」有密码保护，没能合并。先在「预览」里解锁另存后再合并"))
+                reason: L10n.text("「%@」有密码保护，没能合并。先在「预览」里解锁另存后再合并", url.lastPathComponent)))
         }
         guard document.pageCount > 0 else {
-            return .failure(Problem(reason: "「\(url.lastPathComponent)」里没有可合并的页面"))
+            return .failure(Problem(reason: L10n.text("「%@」里没有可合并的页面", url.lastPathComponent)))
         }
         return .success(document)
     }

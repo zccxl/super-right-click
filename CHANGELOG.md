@@ -1,6 +1,16 @@
 # 更新记录 · Changelog
 
-## 开源准备 · Unreleased
+## 3.1.0 · 2026-12-26
+
+- 首次公开发布通用 DMG，支持 Apple Silicon 与 Intel。安装包使用本地签名，未经 Apple 公证。
+- 主程序、访达扩展、设置和批量改名窗口支持简体中文和英文。内置模板随系统语言切换，保留自定义名称。
+- 首次启动显示「使用入门」，提供访达扩展、自动化授权和快捷键指引。新安装由用户决定是否开机启动。
+- 修复短任务完成后撤销按钮被裁切、快速切换面板后高度回跳、多选预览误报缺少模板的问题。批量改名通过结构化错误识别写入权限。
+- 新增中英文演示、产品网站和安装指南。Release 构建清理二进制中的本机调试路径。
+
+This first public DMG adds English and Simplified Chinese interfaces, an opt-in login item and a setup guide for Finder. It fixes clipped undo buttons, panel resizing during quick input and incorrect template warnings when previewing a multi-file selection.
+
+### 开源准备
 
 - 以 3.0.1 为起点发布 MIT 授权的源码，同时提供中英文说明、贡献指南和隐私说明。
 - 移除敏感文件权限探测，首次使用面板时再读取访达选区。区分访达自动化授权与文件访问授权。

@@ -33,7 +33,7 @@ enum AppLog {
     // 系统错误可能携带路径、文件名及 AppleScript 输入，日志仅保留错误域和编号。
     static func write(_ operation: String, error: Error) {
         let code = error as NSError
-        write("\(operation)（\(code.domain) \(code.code)）")
+        write(L10n.text("%@（%@ %@）", operation, code.domain, code.code))
     }
 
     /// 等前面的都写完（退出前用）

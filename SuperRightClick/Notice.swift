@@ -44,19 +44,19 @@ extension Notice {
     static func failure(_ verb: String, done: Int = 0, _ failed: [Failure]) -> Notice {
         let title: String
         if done > 0 {
-            title = "\(verb)了 \(done) 项，另外 \(failed.count) 项没能\(verb)"
+            title = L10n.text("%1$@了 %2$@ 项，另外 %3$@ 项没能%1$@", verb, done, failed.count)
         } else if failed.count == 1 {
-            title = "「\(failed[0].name)」没能\(verb)"
+            title = L10n.text("「%@」没能%@", failed[0].name, verb)
         } else {
-            title = "\(failed.count) 项都没能\(verb)"
+            title = L10n.text("%@ 项都没能%@", failed.count, verb)
         }
         let reasons = Set(failed.map(\.problem.reason))
         let detail: String
         if reasons.count == 1, done == 0 {
             detail = failed[0].problem.reason
         } else {
-            let shown = failed.prefix(3).map { "\($0.name)：\($0.problem.reason)" }
-            let more = failed.count > shown.count ? ["还有 \(failed.count - shown.count) 项"] : []
+            let shown = failed.prefix(3).map { L10n.text("%@：%@", $0.name, $0.problem.reason) }
+            let more = failed.count > shown.count ? [L10n.text("还有 %@ 项", failed.count - shown.count)] : []
             detail = (shown + more).joined(separator: "\n")
         }
         return Notice(kind: .failure, title: title, detail: detail)
@@ -78,22 +78,22 @@ struct TransferReport {
     var failed: [(source: URL, problem: Problem)] = []
 
     var notice: Notice {
-        let place = "「\(folder.lastPathComponent)」"
+        let place = L10n.text("「%@」", folder.lastPathComponent)
         guard failed.isEmpty else {
             return .failure(verb, done: done.count, failed.map { ($0.source.lastPathComponent, $0.problem) })
         }
         if done.isEmpty {
-            let what = alreadyThere.count == 1 ? "「\(alreadyThere[0].lastPathComponent)」" : "这 \(alreadyThere.count) 项"
-            return Notice(kind: .info, title: "\(what)已经在\(place)里了")
+            let what = alreadyThere.count == 1 ? L10n.text("「%@」", alreadyThere[0].lastPathComponent) : L10n.text("这 %@ 项", alreadyThere.count)
+            return Notice(kind: .info, title: L10n.text("%@已经在%@里了", what, place))
         }
-        let title = done.count == 1 ? "已\(verb)到\(place)" : "已\(verb) \(done.count) 项到\(place)"
+        let title = done.count == 1 ? L10n.text("已%@到%@", verb, place) : L10n.text("已%@ %@ 项到%@", verb, done.count, place)
         var details: [String] = []
         if done.count == 1, let new = renamed.first {
-            details.append("那里有同名的，已改名为「\(new.lastPathComponent)」")
+            details.append(L10n.text("那里有同名的，已改名为「%@」", new.lastPathComponent))
         } else if !renamed.isEmpty {
-            details.append("其中 \(renamed.count) 项重名，已自动加上序号")
+            details.append(L10n.text("其中 %@ 项重名，已自动加上序号", renamed.count))
         }
-        if !alreadyThere.isEmpty { details.append("另外 \(alreadyThere.count) 项本来就在那里") }
+        if !alreadyThere.isEmpty { details.append(L10n.text("另外 %@ 项本来就在那里", alreadyThere.count)) }
         return Notice(kind: .success, title: title, detail: details.isEmpty ? nil : details.joined(separator: "\n"))
     }
 }

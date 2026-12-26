@@ -22,7 +22,8 @@ struct MenuContext {
     /// 免得把「当前文件夹」本身剪切、移走甚至删掉
     var selection: [URL] = []
 
-    /// 新建、粘贴、打开终端时用的文件夹：
+    var newFileFolder: URL? { selection.count <= 1 ? workingFolder : nil }
+
     /// 右键单个文件夹就是它自己，其余情况是选中项所在的文件夹
     var workingFolder: URL? {
         guard scene == .items else { return folder }
@@ -63,20 +64,20 @@ enum MenuCatalog {
     /// 设置里对一项功能的叫法
     static func name(of module: String) -> String {
         switch module {
-        case "newFile": return "新建文件"
-        case "openTerminal": return "用终端打开"
-        case "openEditor": return "用编辑器打开"
-        case "batchRename": return "批量改名"
-        case "media": return "图片和 PDF"
-        case "compress": return "压缩 / 解压"
-        case "copyFile": return "复制文件"
-        case "moveTo": return "移动到"
-        case "copyTo": return "复制到"
-        case "cutPaste": return "剪切 / 粘贴"
-        case "undo": return "撤销上一步"
-        case "delete": return "移到废纸篓 / 彻底删除"
-        case "quickFolders": return "常用目录"
-        case "tools": return "小工具"
+        case "newFile": return L10n.text("新建文件")
+        case "openTerminal": return L10n.text("用终端打开")
+        case "openEditor": return L10n.text("用编辑器打开")
+        case "batchRename": return L10n.text("批量改名")
+        case "media": return L10n.text("图片和 PDF")
+        case "compress": return L10n.text("压缩 / 解压")
+        case "copyFile": return L10n.text("复制文件")
+        case "moveTo": return L10n.text("移动到")
+        case "copyTo": return L10n.text("复制到")
+        case "cutPaste": return L10n.text("剪切 / 粘贴")
+        case "undo": return L10n.text("撤销上一步")
+        case "delete": return L10n.text("移到废纸篓 / 彻底删除")
+        case "quickFolders": return L10n.text("常用目录")
+        case "tools": return L10n.text("小工具")
         default: return module
         }
     }
@@ -115,8 +116,8 @@ enum MenuCatalog {
     // MARK: - 各功能
 
     private static func newFile(_ context: MenuContext) -> [MenuEntry] {
-        guard context.selection.count <= 1, let folder = context.workingFolder else { return [] }
-        return parent("新建文件", "newFile", context.config.templates.filter(\.isEnabled).map {
+        guard let folder = context.newFileFolder else { return [] }
+        return parent(L10n.text("新建文件"), "newFile", context.config.templates.filter(\.isEnabled).map {
             MenuEntry($0.title, MenuIconFactory.templateIcon(ext: $0.ext),
                       ActionInfo(kind: .newFile, payload: $0.id, urls: [folder]))
         })
@@ -128,9 +129,9 @@ enum MenuCatalog {
         // 如果只有 1 个可用终端，直接一级展示；多个时置顶主力并在子菜单展示
         if items.count == 1 {
             let only = items[0]
-            return [MenuEntry("用 \(only.title) 打开", only.icon, only.action!)]
+            return [MenuEntry(L10n.text("用 %@ 打开", only.title), only.icon, only.action!)]
         }
-        return parent("用终端打开", "openTerminal", items)
+        return parent(L10n.text("用终端打开"), "openTerminal", items)
     }
 
     private static func openEditor(_ context: MenuContext) -> [MenuEntry] {
@@ -139,9 +140,9 @@ enum MenuCatalog {
         let items = apps("editor", context, urls: urls)
         if items.count == 1 {
             let only = items[0]
-            return [MenuEntry("用 \(only.title) 打开", only.icon, only.action!)]
+            return [MenuEntry(L10n.text("用 %@ 打开", only.title), only.icon, only.action!)]
         }
-        return parent("用编辑器打开", "openEditor", items)
+        return parent(L10n.text("用编辑器打开"), "openEditor", items)
     }
 
     private static func apps(_ category: String, _ context: MenuContext, urls: [URL]) -> [MenuEntry] {
@@ -162,7 +163,7 @@ enum MenuCatalog {
 
     private static func batchRename(_ context: MenuContext) -> [MenuEntry] {
         guard !context.selection.isEmpty else { return [] }
-        return [MenuEntry("批量改名…", MenuIconFactory.functionIcon("batchRename"),
+        return [MenuEntry(L10n.text("批量改名…"), MenuIconFactory.functionIcon("batchRename"),
                           ActionInfo(kind: .batchRename, urls: context.selection))]
     }
 
@@ -181,21 +182,21 @@ enum MenuCatalog {
             }
         }
         if pdfs.count >= 2 {
-            sub.append(MenuEntry("合并为一份 PDF（\(pdfs.count) 份）",
+            sub.append(MenuEntry(L10n.text("合并为一份 PDF（%@ 份）", pdfs.count),
                                  MenuIconFactory.symbol("doc.on.doc", MenuIconFactory.purple),
                                  ActionInfo(kind: .mergePDFs, urls: pdfs)))
         }
-        return parent("图片和 PDF", "media", sub)
+        return parent(L10n.text("图片和 PDF"), "media", sub)
     }
 
     private static func compress(_ context: MenuContext) -> [MenuEntry] {
         let urls = context.selection
         guard !urls.isEmpty else { return [] }
-        var entries = [MenuEntry("压缩为 ZIP", MenuIconFactory.functionIcon("compress"),
+        var entries = [MenuEntry(L10n.text("压缩为 ZIP"), MenuIconFactory.functionIcon("compress"),
                                  ActionInfo(kind: .compress, urls: urls))]
         let archives = MediaFileClassifier.zips(in: urls)
         if !archives.isEmpty {
-            entries.append(MenuEntry("解压到文件夹", MenuIconFactory.symbol("archivebox", MenuIconFactory.orange),
+            entries.append(MenuEntry(L10n.text("解压到文件夹"), MenuIconFactory.symbol("archivebox", MenuIconFactory.orange),
                                      ActionInfo(kind: .extract, urls: archives)))
         }
         return entries
@@ -203,7 +204,7 @@ enum MenuCatalog {
 
     private static func copyFile(_ context: MenuContext) -> [MenuEntry] {
         guard !context.selection.isEmpty else { return [] }
-        return [MenuEntry("复制文件", MenuIconFactory.functionIcon("copyFile"),
+        return [MenuEntry(L10n.text("复制文件"), MenuIconFactory.functionIcon("copyFile"),
                           ActionInfo(kind: .copyFile, urls: context.selection))]
     }
 
@@ -211,15 +212,15 @@ enum MenuCatalog {
         // 本来就在里面的文件夹不用再列出来；前 2 项按近期使用置顶
         let parents = Set(context.selection.map { $0.deletingLastPathComponent().path })
         let folders = destinations(context).filter { parents != [$0.path] }
-        return parent("移动到", "moveTo", rows(folders, .moveTo, context.selection))
+        return parent(L10n.text("移动到"), "moveTo", rows(folders, .moveTo, context.selection))
     }
 
     private static func copyTo(_ context: MenuContext) -> [MenuEntry] {
-        parent("复制到", "copyTo", rows(destinations(context), .copyTo, context.selection))
+        parent(L10n.text("复制到"), "copyTo", rows(destinations(context), .copyTo, context.selection))
     }
 
     private static func quickFolders(_ context: MenuContext) -> [MenuEntry] {
-        parent("常用目录", "quickFolders", rows(usableFolders(context), .openFolder, []))
+        parent(L10n.text("常用目录"), "quickFolders", rows(usableFolders(context), .openFolder, []))
     }
 
     private static func usableFolders(_ context: MenuContext) -> [FolderItem] {
@@ -244,7 +245,7 @@ enum MenuCatalog {
     private static func cutPaste(_ context: MenuContext) -> [MenuEntry] {
         var entries: [MenuEntry] = []
         if !context.selection.isEmpty {
-            entries.append(MenuEntry("剪切", MenuIconFactory.functionIcon("cutPaste"),
+            entries.append(MenuEntry(L10n.text("剪切"), MenuIconFactory.functionIcon("cutPaste"),
                                      ActionInfo(kind: .cut, urls: context.selection)))
         }
         if let folder = context.workingFolder {
@@ -253,13 +254,13 @@ enum MenuCatalog {
                     && (path as NSString).deletingLastPathComponent != folder.path
             }
             if !movable.isEmpty {
-                entries.append(MenuEntry("粘贴到此处（\(movable.count) 项）",
+                entries.append(MenuEntry(L10n.text("粘贴到此处（%@ 项）", movable.count),
                                          MenuIconFactory.symbol("arrow.down.doc", MenuIconFactory.green),
                                          ActionInfo(kind: .pasteHere, urls: [folder])))
             }
         }
         if !context.cutPaths.isEmpty {
-            entries.append(MenuEntry("取消剪切", MenuIconFactory.symbol("arrow.uturn.backward", MenuIconFactory.gray),
+            entries.append(MenuEntry(L10n.text("取消剪切"), MenuIconFactory.symbol("arrow.uturn.backward", MenuIconFactory.gray),
                                      ActionInfo(kind: .cancelCut)))
         }
         return entries
@@ -267,27 +268,27 @@ enum MenuCatalog {
 
     private static func undo(_ context: MenuContext) -> [MenuEntry] {
         guard let title = context.undoTitle, !title.isEmpty else { return [] }
-        return [MenuEntry("撤销：\(title)", MenuIconFactory.functionIcon("undo"),
+        return [MenuEntry(L10n.text("撤销：%@", title), MenuIconFactory.functionIcon("undo"),
                           ActionInfo(kind: .undo, payload: context.undoID))]
     }
 
     private static func delete(_ context: MenuContext) -> [MenuEntry] {
         guard !context.selection.isEmpty else { return [] }
         return [
-            MenuEntry("移到废纸篓", MenuIconFactory.functionIcon("delete"),
+            MenuEntry(L10n.text("移到废纸篓"), MenuIconFactory.functionIcon("delete"),
                       ActionInfo(kind: .trash, urls: context.selection)),
-            MenuEntry("彻底删除…", MenuIconFactory.symbol("trash.slash", MenuIconFactory.red),
+            MenuEntry(L10n.text("彻底删除…"), MenuIconFactory.symbol("trash.slash", MenuIconFactory.red),
                       ActionInfo(kind: .deleteForever, urls: context.selection)),
         ]
     }
 
     private static func tools(_ context: MenuContext) -> [MenuEntry] {
         let blue = MenuIconFactory.blue, gray = MenuIconFactory.gray
-        let showHidden = MenuEntry("切换显示隐藏文件", MenuIconFactory.symbol("eye", MenuIconFactory.orange),
+        let showHidden = MenuEntry(L10n.text("切换显示隐藏文件"), MenuIconFactory.symbol("eye", MenuIconFactory.orange),
                                    ActionInfo(kind: .toggleHidden))
         let targets = context.scene == .background ? [context.folder].compactMap { $0 } : context.selection
         let copyPathEntries: [MenuEntry] = targets.isEmpty ? [] : [
-            MenuEntry(context.scene == .background ? "复制此文件夹路径" : "复制路径",
+            MenuEntry(context.scene == .background ? L10n.text("复制此文件夹路径") : L10n.text("复制路径"),
                       MenuIconFactory.symbol("link", blue),
                       submenu: PathCopyFormat.allCases.map { fmt in
                           MenuEntry(fmt.title, MenuIconFactory.symbol("link", blue),
@@ -296,17 +297,17 @@ enum MenuCatalog {
         ]
         if context.scene == .background {
             let info = targets.isEmpty ? [] : [
-                MenuEntry("此文件夹的信息", MenuIconFactory.symbol("info.circle", blue),
+                MenuEntry(L10n.text("此文件夹的信息"), MenuIconFactory.symbol("info.circle", blue),
                           ActionInfo(kind: .fileInfo, urls: targets)),
             ]
-            return parent("小工具", "tools", copyPathEntries + info + [showHidden])
+            return parent(L10n.text("小工具"), "tools", copyPathEntries + info + [showHidden])
         }
-        guard !targets.isEmpty else { return parent("小工具", "tools", [showHidden]) }
-        return parent("小工具", "tools", copyPathEntries + [
-            MenuEntry("复制文件名", MenuIconFactory.symbol("textformat", gray), ActionInfo(kind: .copyName, urls: targets)),
+        guard !targets.isEmpty else { return parent(L10n.text("小工具"), "tools", [showHidden]) }
+        return parent(L10n.text("小工具"), "tools", copyPathEntries + [
+            MenuEntry(L10n.text("复制文件名"), MenuIconFactory.symbol("textformat", gray), ActionInfo(kind: .copyName, urls: targets)),
             showHidden,
-            MenuEntry("选中项信息", MenuIconFactory.symbol("info.circle", blue), ActionInfo(kind: .fileInfo, urls: targets)),
-            MenuEntry("隐藏/取消隐藏选中项", MenuIconFactory.symbol("eye.slash", gray),
+            MenuEntry(L10n.text("选中项信息"), MenuIconFactory.symbol("info.circle", blue), ActionInfo(kind: .fileInfo, urls: targets)),
+            MenuEntry(L10n.text("隐藏/取消隐藏选中项"), MenuIconFactory.symbol("eye.slash", gray),
                       ActionInfo(kind: .toggleHiddenItem, urls: targets)),
         ])
     }

@@ -17,13 +17,13 @@ struct FoldersPane: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 PrismPageHeader(
-                    title: "常用目录",
-                    subtitle: "快捷面板数字键 1–2 自动显示最近使用的 2 个目录，3–5 按下方顺序固定展示。"
+                    title: L10n.text("常用目录"),
+                    subtitle: L10n.text("快捷面板数字键 1–2 自动显示最近使用的 2 个目录，3–5 按下方顺序固定展示。")
                 )
 
-                PrismGroup(footer: "会出现在快捷面板数字带、S/C/G 列表，以及右键「移动到」「复制到」「常用目录」里。拖动可调固定顺序。") {
+                PrismGroup(footer: L10n.text("会出现在快捷面板数字带、S/C/G 列表，以及右键「移动到」「复制到」「常用目录」里。拖动可调固定顺序。")) {
                     if model.config.folders.isEmpty {
-                        Text("还没有文件夹。添加以后，按数字键或右键就能把文件直接移动或复制过去。")
+                        Text(L10n.text("还没有文件夹。添加以后，按数字键或右键就能把文件直接移动或复制过去。"))
                             .font(.system(size: 12.5))
                             .foregroundStyle(PrismUI.muted)
                             .padding(.vertical, 14)
@@ -38,7 +38,7 @@ struct FoldersPane: View {
                     }
                     Divider().overlay(PrismUI.line)
                     HStack(spacing: 10) {
-                        Button("添加文件夹…") { add() }
+                        Button(L10n.text("添加文件夹…")) { add() }
                             .controlSize(.small)
                         if let note {
                             Text(note)
@@ -66,7 +66,7 @@ struct FoldersPane: View {
 
                 RowLabel(
                     title: folder.name,
-                    detail: folder.isMissing ? "未连接或找不到：\(folder.path)" : folder.path,
+                    detail: folder.isMissing ? L10n.text("未连接或找不到：%@", folder.path) : folder.path,
                     isProblem: folder.isMissing,
                     icon: MenuIconFactory.prismIcon("folder", size: 20, dimmed: folder.isMissing),
                     detailLines: 1
@@ -76,7 +76,7 @@ struct FoldersPane: View {
                 Spacer(minLength: 8)
 
                 if let slot, folder.isEnabled, !folder.isMissing {
-                    Text(slot.isRecent ? "最近 · 键 \(slot.number)" : "固定 · 键 \(slot.number)")
+                    Text(slot.isRecent ? L10n.text("最近 · 键 %@", slot.number) : L10n.text("固定 · 键 %@", slot.number))
                         .font(.system(size: 11, weight: .semibold, design: .rounded))
                         .foregroundStyle(slot.isRecent ? PrismUI.cyan : PrismUI.blue)
                         .padding(.horizontal, 7)
@@ -85,7 +85,7 @@ struct FoldersPane: View {
                 }
 
                 if folder.isMissing {
-                    Button("重新选择…") { relocate(folder) }
+                    Button(L10n.text("重新选择…")) { relocate(folder) }
                         .controlSize(.small)
                 }
 
@@ -96,8 +96,8 @@ struct FoldersPane: View {
                         .foregroundStyle(PrismUI.muted)
                 }
                 .buttonStyle(.borderless)
-                .help("从列表里去掉（文件夹本身不会被删除）")
-                .accessibilityLabel("从列表里去掉 \(folder.name)")
+                .help(L10n.text("从列表里去掉（文件夹本身不会被删除）"))
+                .accessibilityLabel(L10n.text("从列表里去掉 %@", folder.name))
 
                 BareSwitch(label: folder.name, isOn: enabled(id))
             }
@@ -117,11 +117,11 @@ struct FoldersPane: View {
             }
             .contentShape(Rectangle())
             .contextMenu {
-                Button("上移") { move(id, to: index - 1) }.disabled(index == 0)
-                Button("下移") { move(id, to: index + 1) }.disabled(index == model.config.folders.count - 1)
+                Button(L10n.text("上移")) { move(id, to: index - 1) }.disabled(index == 0)
+                Button(L10n.text("下移")) { move(id, to: index + 1) }.disabled(index == model.config.folders.count - 1)
             }
-            .accessibilityAction(named: "上移") { move(id, to: index - 1) }
-            .accessibilityAction(named: "下移") { move(id, to: index + 1) }
+            .accessibilityAction(named: L10n.text("上移")) { move(id, to: index - 1) }
+            .accessibilityAction(named: L10n.text("下移")) { move(id, to: index + 1) }
         }
     }
 
@@ -144,19 +144,19 @@ struct FoldersPane: View {
 
     private func add() {
         let known = Set(model.config.folders.map(\.path))
-        let picked = choose("选择要添加的文件夹，可以一次选多个", multiple: true)
+        let picked = choose(L10n.text("选择要添加的文件夹，可以一次选多个"), multiple: true)
         let new = picked.filter { !known.contains($0.path) }
         model.config.folders += new.map {
             FolderItem(id: "folder." + UUID().uuidString, name: $0.lastPathComponent, path: $0.path)
         }
-        note = picked.count > new.count ? "选中的文件夹里有 \(picked.count - new.count) 个已经在列表里了" : nil
+        note = picked.count > new.count ? L10n.text("选中的文件夹里有 %@ 个已经在列表里了", picked.count - new.count) : nil
     }
 
     private func relocate(_ folder: FolderItem) {
-        guard let url = choose("「\(folder.name)」现在在哪里？", multiple: false).first,
+        guard let url = choose(L10n.text("「%@」现在在哪里？", folder.name), multiple: false).first,
               let index = model.config.folders.firstIndex(where: { $0.id == folder.id }) else { return }
         guard !model.config.folders.contains(where: { $0.path == url.path }) else {
-            note = "「\(url.lastPathComponent)」已经在列表里了"
+            note = L10n.text("「%@」已经在列表里了", url.lastPathComponent)
             return
         }
         var updated = folder
@@ -173,7 +173,7 @@ struct FoldersPane: View {
         panel.canCreateDirectories = true
         panel.allowsMultipleSelection = multiple
         panel.message = message
-        panel.prompt = "选择"
+        panel.prompt = L10n.text("选择")
         return panel.runModal() == .OK ? panel.urls : []
     }
 }

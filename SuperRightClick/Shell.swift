@@ -24,7 +24,7 @@ enum Shell {
         do {
             try process.run()
         } catch {
-            AppLog.write("没能运行 \((tool as NSString).lastPathComponent)", error: error)
+            AppLog.write(L10n.text("没能运行 %@", (tool as NSString).lastPathComponent), error: error)
             return Result(code: -1, output: error.localizedDescription)
         }
         var kept = Data()
@@ -34,7 +34,7 @@ enum Shell {
         process.waitUntilExit()
         let output = String(decoding: kept.prefix(16 * 1024), as: UTF8.self)
         if process.terminationStatus != 0 {
-            AppLog.write("\((tool as NSString).lastPathComponent) 返回 \(process.terminationStatus)")
+            AppLog.write(L10n.text("%@ 返回 %@", (tool as NSString).lastPathComponent, process.terminationStatus))
         }
         return Result(code: process.terminationStatus, output: output)
     }

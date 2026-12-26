@@ -1,0 +1,725 @@
+/* ExtensionState */
+"点了菜单，但找不到对应的动作（%@）" = "Menu action %@ not found";
+"动作没能送到主程序：%@" = "Could not deliver %@";
+"主程序没有运行，正在启动" = "Starting SuperRightClick";
+"主程序启动失败" = "Could not launch SuperRightClick";
+
+/* BatchRenameWindow */
+"起始编号请输入 0 到 9999999 之间的整数" = "Enter a whole number from 0 to 9999999";
+"无法核实选区，请在访达中重新选择" = "Select the files in Finder again to verify them";
+"批量改名" = "Batch Rename";
+"已选 %@ 项" = "Selected: %@";
+"扩展名不变" = "Keep extensions";
+"连同扩展名一起改" = "Edit extensions";
+"开启时只修改主文件名，保护最后一个扩展名不被误改" = "Only edit the name before the last extension";
+"替换文字" = "Replace text";
+"查找文字" = "Find";
+"替换为" = "Replace with";
+"加前缀后缀" = "Add text";
+"前缀（例如 交付_）" = "Prefix (e.g. Final_)";
+"文件名" = "File name";
+"后缀" = "Suffix";
+"编号" = "Numbering";
+"从" = "Start at";
+"开始" = "";
+"位数" = "Digits";
+"%@ 位" = "%@";
+"位置" = "Position";
+"放末尾" = "End";
+"放开头" = "Start";
+"分隔" = "Separator";
+"无" = "None";
+"原文件名" = "Current name";
+"新文件名" = "New name";
+"原名 %@，新名 %@" = "Rename %@ to %@";
+"，冲突：%@" = ", conflict: %@";
+"「%@」里没有写入权限，请在访达检查权限或前往系统设置授权。" = "Check write access to “%@” in Finder or System Settings.";
+"打开系统设置" = "Open Settings";
+"以下 %@ 项没能改名（关闭占用文件后可重试）：" = "Rename failed for %@. Close open files and retry.";
+"……还有 %@ 项" = "…and %@ more";
+"正在改名（%@/%@）…" = "Renaming %@ of %@…";
+"正在更新预览…" = "Updating preview…";
+"先解决上方问题" = "Resolve conflicts first";
+"将改名 %@ 项" = "Ready to rename: %@";
+"设置上面的规则后，右侧实时显示新名字" = "Choose a rule to preview new names";
+"取消" = "Cancel";
+"改名 %@ 项  ⌘↩" = "Rename (%@)  ⌘↩";
+"改名  ⌘↩" = "Rename  ⌘↩";
+"非法字符" = "Invalid character";
+"空名称" = "Empty name";
+"重名" = "Duplicate";
+"已有同名" = "Already exists";
+
+/* FoldersPane */
+"常用目录" = "Favorites";
+"快捷面板数字键 1–2 自动显示最近使用的 2 个目录，3–5 按下方顺序固定展示。" = "Keys 1–2 show recent folders. Keys 3–5 follow the order below.";
+"会出现在快捷面板数字带、S/C/G 列表，以及右键「移动到」「复制到」「常用目录」里。拖动可调固定顺序。" = "Drag to reorder. Use S, C or G in the panel, or choose Move To, Copy To or Folders in Finder.";
+"还没有文件夹。添加以后，按数字键或右键就能把文件直接移动或复制过去。" = "Add a folder to move or copy files there from Finder or the quick panel.";
+"添加文件夹…" = "Add Folder…";
+"未连接或找不到：%@" = "Unavailable: %@";
+"最近 · 键 %@" = "Recent · %@";
+"固定 · 键 %@" = "Pinned · %@";
+"重新选择…" = "Locate…";
+"从列表里去掉（文件夹本身不会被删除）" = "Remove from this list and keep the folder";
+"从列表里去掉 %@" = "Remove %@ from list";
+"上移" = "Move Up";
+"下移" = "Move Down";
+"选择要添加的文件夹，可以一次选多个" = "Select one or more folders";
+"选中的文件夹里有 %@ 个已经在列表里了" = "Already in the list: %@";
+"「%@」现在在哪里？" = "Where is “%@” now?";
+"「%@」已经在列表里了" = "“%@” is already in the list";
+"选择" = "Choose";
+
+/* GeneralPane */
+"通用" = "General";
+"之前检测到配置文件损坏，已保留原文件副本。" = "A backup of your damaged settings is available.";
+"查看副本" = "Show Backup";
+"快捷面板" = "Quick Panel";
+"只在访达里有效，不占用其他 App 的快捷键" = "The shortcut is active only in Finder";
+"按下快捷键…" = "Press keys…";
+"修改快捷键" = "Change…";
+"恢复默认" = "Reset";
+"启用快捷面板快捷键" = "Enable quick panel shortcut";
+"运行与权限" = "Startup & Permissions";
+"访达扩展" = "Finder Extension";
+"已启用，可在访达里使用右键菜单" = "Enabled in Finder’s context menu";
+"启用后，右键菜单里才会出现超右" = "Enable to show actions in Finder";
+"管理…" = "Manage…";
+"去启用…" = "Enable…";
+"开机时自动启动" = "Open at Login";
+"去允许…" = "Allow…";
+"完整磁盘访问权限（可选）" = "Full Disk Access (optional)";
+"仅在处理受保护的文件或从废纸篓恢复受阻时按需开启" = "For restricted locations and some Trash restores";
+"辅助功能" = "Accessibility";
+"已允许，可即时切换隐藏文件并自动选中改名" = "Enabled for Finder keystrokes and renaming";
+"允许后可立即切换隐藏文件，无需重启访达" = "Toggle hidden files without restarting Finder";
+"已允许" = "Allowed";
+"关于" = "About";
+"版本" = "Version";
+"主程序占用内存" = "App memory";
+"日志" = "Log";
+"打开" = "Open";
+"设置文件" = "Settings file";
+"在访达中显示" = "Show in Finder";
+"更改开机启动失败" = "Could not update login item";
+"登录后自动启动超右" = "Starts automatically when you sign in";
+"系统设置里没有允许，超右开机后不会启动" = "Allow the login item in System Settings";
+"登录后需要手动打开超右" = "Open the app manually after signing in";
+"日志从这里开始" = "Log started";
+"正常" = "Ready";
+"需要处理" = "Needs attention";
+
+/* MenuPane */
+"菜单项" = "Menu Items";
+"预览哪一种右键菜单" = "Choose a context menu to preview";
+"右键文件时" = "Selection";
+"右键空白处时" = "Background";
+"右键菜单预览" = "Menu Preview";
+"没放进菜单的" = "Hidden Items";
+"/例子/年末交付包" = "/Example/Deliverables";
+"移动 2 项到「归档·2026项目」" = "Move 2 items";
+"01-报价单_终版.pdf" = "01-Final Quote.pdf";
+"02-合同附件(已签章).pdf" = "02-Signed Contract.pdf";
+"/别处/客户反馈汇总(GBK).zip" = "/Example/Feedback.zip";
+"年末交付包" = "Deliverables";
+"IMG_4081.HEIC 等 3 项" = "IMG_4081.HEIC and 2 more";
+"拖动可以换位置，点一下从菜单里拿掉。" = "Drag to reorder. Click to hide.";
+"超右的功能都被拿掉了" = "All actions are hidden";
+"从菜单里拿掉" = "Hide from Menu";
+"第 %@ 项，共 %@ 项" = "%@ of %@";
+"隐藏" = "Hide";
+"已全部放入菜单" = "All items are visible";
+"%@未连接" = "%@ is offline";
+"前往重新选择…" = "Locate…";
+"两种右键菜单共用开关和顺序。" = "Both menus share visibility and order.";
+"「粘贴到此处」和「取消剪切」只在剪切过文件后出现。" = "Paste Here and Cancel Cut appear after you cut files.";
+"放回菜单" = "Show in Menu";
+"还没有开启任何文件类型" = "No file types enabled";
+"去开启" = "Enable";
+"没有可用的终端" = "No terminal available";
+"没有可用的编辑器" = "No editor available";
+"还没有可用的文件夹" = "No folders available";
+"去添加" = "Add";
+
+/* OpenInPane */
+"打开方式" = "Open With";
+"指定主力终端和主力编辑器后，在快捷面板敲 T 或 E 即可一键直达。" = "Set a default terminal or editor, then press T or E in the quick panel.";
+"用终端打开" = "Open in Terminal";
+"用编辑器打开" = "Open in Editor";
+"主力%@ · 快捷面板按 %@ 直达" = "Default %@ · Press %@";
+"终端" = "Terminal";
+"编辑器" = "Editor";
+"主力" = "Default";
+"设为主力" = "Set Default";
+"未安装" = "Not installed";
+
+/* SettingsView */
+"设置没能保存" = "Could not save settings";
+"改动没能保存：%@" = "Could not save changes. %@";
+"新建文件" = "New File";
+"超右" = "SuperRightClick";
+
+/* SettingsWindowBridge */
+"超右设置" = "SuperRightClick Settings";
+
+/* TemplatesPane */
+"开启的类型会同时出现在右键「新建文件」和快捷面板 W 的后缀切换条中。" = "Enabled types appear in Finder’s New File menu and in the panel under W.";
+"右键新建以后" = "After creating a file in Finder";
+"直接改名" = "Rename";
+"打开文件" = "Open";
+"什么都不做" = "Do Nothing";
+"还差一项权限" = "Permission needed";
+"要直接进入改名，请在「辅助功能」里允许超右" = "Enable Accessibility to rename new files automatically";
+"常用类型" = "Built-in Types";
+"自己添加的类型" = "Custom Types";
+"可以给每种类型写好开头内容（如 Python shebang），新建时自动带上。" = "Add starter text, such as a Python shebang, for each type.";
+"带有开头内容" = "Includes starter text";
+"空文件" = "Empty file";
+"编辑内容…" = "Edit Text…";
+"删除 .%@" = "Remove .%@";
+"添加类型" = "Add File Type";
+"后缀，例如 py" = "Extension, e.g. py";
+"添加" = "Add";
+"不能包含空格、/ 或 :" = "Spaces, / and : are invalid";
+"已经有 .%@ 了" = ".%@ already exists";
+"已经有 .%@，打开开关就能用" = "Enable .%@ in the list above";
+"未命名" = "Untitled";
+"<!DOCTYPE html>\n<html lang=\"zh-CN\">\n<head>\n  <meta charset=\"UTF-8\">\n  <title>文档</title>\n</head>\n<body>\n\n</body>\n</html>\n" = "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"UTF-8\">\n  <title>Document</title>\n</head>\n<body>\n\n</body>\n</html>\n";
+"新建 .%@ 时自动写入" = "Starter text for .%@ files";
+"留空就是一个空文件" = "Leave blank for an empty file";
+"存储" = "Save";
+
+/* AppConfig */
+"空格" = "Space";
+
+/* AppLog */
+
+/* BatchRenamePlan */
+"文件名不能包含 / 或 :" = "File names cannot contain / or :";
+"改完后文件名不能为空" = "Enter a nonempty file name";
+"与另一项的新名字「%@」重复，请调整规则或开启编号" = "Duplicate name “%@”. Adjust the rule or add numbering.";
+"文件夹里已有未选中的「%@」" = "“%@” already exists outside the selection";
+
+/* ConfigStore */
+"读取设置失败" = "Could not read settings";
+"设置文件里有 %@ 项读不懂，已经跳过。原文件留在 %@" = "Skipped %@ invalid settings. A backup is saved as %@.";
+"设置文件损坏，已换回%@。原文件留在 %@" = "Restored %@. A backup is saved as %@.";
+"默认设置" = "default settings";
+"上次保存的设置" = "the last saved settings";
+"损坏的设置没能留底" = "Could not back up damaged settings";
+"文本文档" = "Text File";
+"新建文本文档" = "New Text File";
+"新建Markdown" = "New Markdown";
+"RTF 文稿" = "Rich Text";
+"新建RTF文稿" = "New Rich Text";
+"Word 文档" = "Word Document";
+"新建Word文档" = "New Word Document";
+"Excel 表格" = "Excel Workbook";
+"新建Excel表格" = "New Excel Workbook";
+"PPT 演示文稿" = "PowerPoint Presentation";
+"新建PPT演示文稿" = "New Presentation";
+"桌面" = "Desktop";
+"下载" = "Downloads";
+"文稿" = "Documents";
+
+/* LocalChannel */
+
+/* MediaFileClassifier */
+"终端路径" = "Shell Path";
+"用 ~ 简写" = "Home-relative Path";
+"Markdown 链接" = "Markdown Link";
+"完整路径" = "Full Path";
+"~ 简写" = "Home (~)";
+"转为 JPG" = "Convert to JPG";
+"转为 PNG" = "Convert to PNG";
+"转为 HEIC" = "Convert to HEIC";
+"压缩图片（标准）" = "Compress Images (Standard)";
+"压缩图片（更小体积）" = "Compress Images (Smaller)";
+"标准压缩" = "Standard";
+"更小体积" = "Smaller";
+
+/* MenuCatalog */
+"图片和 PDF" = "Images & PDF";
+"压缩 / 解压" = "Zip / Unzip";
+"复制文件" = "Copy Files";
+"移动到" = "Move To";
+"复制到" = "Copy To";
+"剪切 / 粘贴" = "Cut / Paste";
+"撤销上一步" = "Undo";
+"移到废纸篓 / 彻底删除" = "Trash / Delete Permanently";
+"小工具" = "Tools";
+"用 %@ 打开" = "Open in %@";
+"批量改名…" = "Batch Rename…";
+"合并为一份 PDF（%@ 份）" = "Merge %@ PDFs";
+"压缩为 ZIP" = "Compress to ZIP";
+"解压到文件夹" = "Extract to Folder";
+"剪切" = "Cut";
+"粘贴到此处（%@ 项）" = "Paste Here (%@)";
+"取消剪切" = "Cancel Cut";
+"撤销：%@" = "Undo %@";
+"移到废纸篓" = "Move to Trash";
+"彻底删除…" = "Delete Permanently…";
+"切换显示隐藏文件" = "Toggle Hidden Files";
+"复制此文件夹路径" = "Copy Folder Path";
+"复制路径" = "Copy Path";
+"此文件夹的信息" = "Folder Info";
+"复制文件名" = "Copy File Name";
+"选中项信息" = "Selection Info";
+"隐藏/取消隐藏选中项" = "Hide / Unhide Selection";
+
+/* MenuIconFactory */
+"用 Cursor 打开" = "Open in Cursor";
+"合并为一份 PDF" = "Merge PDFs";
+"粘贴到此处" = "Paste Here";
+"显示隐藏文件" = "Show Hidden";
+"隐藏选中项" = "Hide Selection";
+"纯文本" = "Plain Text";
+"转换图片" = "Convert Images";
+"压缩图片" = "Compress";
+"目录" = "Folder";
+"完整磁盘访问" = "Full Disk Access";
+
+/* TemplateContent */
+"# 标题\n\n" = "# Title\n\n";
+
+/* ActionServer */
+"没有可撤销的操作" = "Nothing to undo";
+"正在撤销" = "Undoing";
+"没能撤销" = "Couldn’t undo";
+"保存近期目录失败" = "Could not save recent folders";
+"保存路径格式失败" = "Could not save path format";
+"保存图片处理偏好失败" = "Could not save image settings";
+"超右已启动，端口 %@" = "SuperRightClick started on port %@";
+"端口 %@–%@ 都被占用，右键菜单连不上主程序" = "Ports %@–%@ unavailable";
+"右键菜单暂时用不了" = "Finder menu unavailable";
+"超右要用的本机端口都被别的程序占着。重新启动电脑一般就能恢复" = "All local ports are in use. Try restarting your Mac.";
+"收到读不懂的请求，已忽略" = "Ignored an unreadable request";
+"路径" = "path";
+"撤销" = "Undo";
+"正在收尾，做完就退出" = "Finishing work before quitting";
+"没能新建文件" = "Couldn’t create file";
+"设置里已经没有这个类型了" = "This file type was removed from Settings";
+"正在新建文件" = "Creating file";
+"找不到目标文件夹" = "Destination folder not found";
+"文件名不能为空" = "Enter a file name";
+"已按模板写入初始内容" = "Added starter text";
+"已新建「%@」" = "Created “%@”";
+"新建「%@」" = "Create “%@”";
+"没能打开" = "Couldn’t open";
+"设置里已经没有这个 App 了" = "This app was removed from Settings";
+"这台电脑上没有安装 %@" = "%@ is not installed";
+"没能用 %@ 打开" = "Couldn’t open in %@";
+"没能打开「%@」" = "Couldn’t open “%@”";
+"这个文件夹已经不在了" = "This folder is no longer available";
+"访达没有响应" = "Finder did not respond";
+"复制" = "Copy";
+"移动" = "Move";
+"正在%@到「%@」" = "%@ to “%@”…";
+"剪切记录已变化，请重新剪切" = "Cut selection changed. Cut the files again.";
+"复制「%@」到%@" = "Copy “%@” to %@";
+"复制 %@ 项到%@" = "Copy %@ items to %@";
+"无法核实选中的文件，请重新选择" = "Select the files again to verify them";
+"已剪切「%@」" = "Cut “%@”";
+"已剪切 %@ 项" = "Cut %@ items";
+"到目标文件夹里右键，选「粘贴到此处」" = "In the destination, right-click and choose Paste Here";
+"已取消剪切" = "Cut canceled";
+"文件都还在原来的位置" = "Files are still in their original location";
+"没有剪切过的文件" = "Nothing to paste";
+"旧的剪切记录无法核实，请重新剪切" = "Cut the files again to verify them";
+"粘贴" = "Paste";
+"没能记住剪切的文件" = "Couldn’t save cut selection";
+"正在压缩" = "Compressing";
+"压缩为「%@」" = "Compress to “%@”";
+"已压缩为「%@」" = "Compressed to “%@”";
+"没能压缩" = "Couldn’t compress";
+"正在解压" = "Extracting";
+"解压「%@」" = "Extract “%@”";
+"压缩包" = "Archive";
+"解压 %@ 个压缩包" = "Extract %@ archives";
+"解压" = "Extract";
+"已解压到「%@」" = "Extracted to “%@”";
+"已解压 %@ 个压缩包" = "Archives extracted: %@";
+"正在移到废纸篓" = "Moving to Trash";
+"已经移到废纸篓，但系统没有返回落点，无法撤销" = "Moved to Trash. Undo unavailable because the location is unknown.";
+"已移到废纸篓" = "Moved to Trash";
+"已把 %@ 项移到废纸篓" = "Moved %@ items to Trash";
+"无法核实选中的文件" = "Couldn’t verify selected files";
+"请重新选择后再试" = "Select the files again and retry";
+"正在彻底删除" = "Deleting permanently";
+"已彻底删除" = "Deleted permanently";
+"已彻底删除 %@ 项" = "Deleted %@ items permanently";
+"彻底删除" = "Delete Permanently";
+"已复制%@" = "Copied %@";
+"已复制 %@ 个%@" = "Copied %2$@ · %1$@";
+"已复制路径（%@）" = "Copied path (%@)";
+"已复制 %@ 个路径（%@）" = "Copied %@ paths (%@)";
+"%@，共 %@ 条" = "%@ · Total: %@";
+"已复制 %@ 项，按 ⌘V 粘贴" = "Copied %@. Press ⌘V to paste.";
+"正在统计" = "Calculating";
+"选中的 %@ 项" = "Selected: %@";
+"%@ 个文件，%@ 个文件夹" = "Files: %@ · Folders: %@";
+"%@共 %@" = "%@Total: %@";
+"更改" = "Change";
+"已隐藏 %@ 项" = "Hidden: %@";
+"已取消隐藏 %@ 项" = "Unhidden: %@";
+"想再看到：小工具 → 切换显示隐藏文件" = "Use Tools → Toggle Hidden Files to see them";
+"已切换显示隐藏文件" = "Toggled hidden files";
+"在访达里按 ⇧⌘. 也可以" = "You can also press ⇧⌘. in Finder";
+"隐藏文件不再显示" = "Hidden files are hidden";
+"已显示隐藏文件" = "Showing hidden files";
+"访达重启了一次。允许「辅助功能」后就不用重启" = "Finder restarted. Enable Accessibility for instant switching.";
+"请先选中图片" = "Select images first";
+"支持 JPG、PNG、HEIC、WebP、TIFF、BMP、GIF" = "JPG, PNG, HEIC, WebP, TIFF, BMP and GIF";
+"正在压缩图片" = "Compressing images";
+"正在转换图片" = "Converting images";
+"没有处理任何图片" = "No images processed";
+"这些图片已经足够小" = "Already optimized";
+"没有生成更大的文件" = "Skipped larger outputs";
+"已转换 %@ 张图片为 JPG" = "Converted to JPG: %@";
+"已转换 %@ 张图片为 PNG" = "Converted to PNG: %@";
+"已转换 %@ 张图片为 HEIC" = "Converted to HEIC: %@";
+"已压缩 %@ 张图片" = "Images compressed: %@";
+"另外 %@ 张已经足够小，没有生成更大的文件" = "Skipped %@ already optimized";
+"压缩" = "Compress";
+"转换" = "Convert";
+"至少要选两份 PDF 才能合并" = "Select two or more PDFs to merge";
+"正在合并 PDF" = "Merging PDFs";
+"已合并 %@ 份 PDF" = "Merged %@ PDFs";
+"共 %@ 页，原文件保留" = "Pages: %@ · Originals kept";
+"没能合并 PDF" = "Couldn’t merge PDFs";
+"批量改名请求读不懂，已忽略" = "Ignored an unreadable rename request";
+"正在批量改名" = "Renaming files";
+"未选择文件" = "No files selected";
+"没有需要改名的文件" = "No names to change";
+"同批里有冲突，未执行" = "Resolve conflicts before renaming";
+"没能批量改名" = "Couldn’t rename files";
+"已改名「%@」" = "Renamed “%@”";
+"已改名 %@ 项" = "Renamed %@ items";
+"改名" = "Rename";
+
+/* AppDelegate */
+"设置文件出过问题" = "Couldn’t load settings";
+"超右已退出" = "SuperRightClick quit";
+"设置界面加载失败，请检查 SettingsUI.framework" = "Could not load SettingsUI.framework";
+"设置界面符号缺失：%@" = "Missing settings entry point: %@";
+"批量改名界面加载失败" = "Could not load batch rename";
+"设置打不开" = "Couldn’t open settings";
+"超右的文件不完整，请重新安装一次" = "Reinstall SuperRightClick to restore missing files";
+"请先选中要改名的文件" = "Select the files to rename";
+"批量改名打不开" = "Couldn’t open Batch Rename";
+"设置…" = "Settings…";
+"编辑" = "Edit";
+"重做" = "Redo";
+"拷贝" = "Copy";
+"全选" = "Select All";
+"窗口" = "Window";
+"最小化" = "Minimize";
+"关闭" = "Close";
+
+/* Archive */
+"「%@」已经不在了" = "“%@” no longer exists";
+"归档" = "Archive";
+"系统的压缩工具没有成功" = "The system archiver failed";
+"这个压缩包有密码。双击它，用系统自带的解压工具输入密码" = "This ZIP is protected. Open it in Archive Utility to unlock it.";
+"压缩包已经损坏，或者不是 ZIP 格式" = "Damaged or invalid ZIP file";
+"压缩包是空的" = "This archive is empty";
+"磁盘空间不够" = "Not enough disk space";
+"里面有文件没有读取权限" = "Some files cannot be read";
+
+/* Dialogs */
+"彻底删除「%@」？" = "Permanently delete “%@”?";
+"彻底删除这 %@ 项？" = "Permanently delete %@ items?";
+"……等 %@ 项" = "…of %@ items";
+"删除后在废纸篓里也找不回来。" = "This skips the Trash and cannot be undone.";
+"超右没有权限访问「%@」" = "Access denied to “%@”";
+"请检查文件的读写权限及「隐私与安全性 → 文件与文件夹」。受保护的位置可能还需要完整磁盘访问权限。" = "Check folder permissions in Privacy & Security → Files and Folders. Some locations may require Full Disk Access.";
+"以后再说" = "Later";
+"请点击「彻底删除」确认，或按 Esc 取消" = "Click Delete Permanently or press Esc to cancel";
+
+/* FileOps */
+"「%@」已被替换，请重新剪切" = "“%@” was replaced. Cut it again.";
+"找不到「%@」这个文件夹" = "Folder “%@” not found";
+"不能放进它自己里面" = "A folder can’t go inside itself";
+"已经复制过去，原件未能移除（%@）" = "Copied, but couldn’t remove the original (%@)";
+"「%@」里的文件不允许移走" = "Files can’t be moved out of “%@”";
+"文件被锁定了，先在「显示简介」里取消「已锁定」" = "Uncheck Locked in Get Info and retry";
+"原位置已经有同名文件「%@」了，没有覆盖" = "“%@” already exists at the original location";
+"原来的文件夹已经不在了" = "The original folder no longer exists";
+"「%@」已变化，请重新选择" = "“%@” changed. Select it again.";
+"「%@」已被替换，请重新选择" = "“%@” was replaced. Select it again.";
+"%@，请检查「%@」%@" = "%@. Check “%@”%@";
+"名字以点开头的文件，系统总是隐藏的" = "Names beginning with a dot are always hidden";
+"同名的文件太多了" = "Too many files share that name";
+"那里已经有同名的文件「%@」了，没有覆盖" = "“%@” already exists at the destination";
+"选区已变化，请重新选择" = "Selection changed. Select the files again.";
+"「%@」已经被别的文件替换了，没有动它" = "“%@” was replaced and left untouched";
+"同组改名已回滚：%@" = "Rename group rolled back. %@";
+"「%@」在改名过程中被替换了" = "“%@” was replaced while renaming";
+"%@；回滚时：%@" = "%@. Rollback failed. %@";
+"同组改名未执行：%@" = "Rename group skipped. %@";
+"原名「%@」被占用，已恢复到「%@」" = "Original name “%@” taken. Restored as “%@”.";
+"临时文件没能清理" = "Temporary cleanup failed";
+"「%@」已变化" = "“%@” changed";
+"无法核实「%@」" = "Couldn’t verify “%@”";
+"「%@」内有文件被修改，已保留整个文件夹" = "Contents changed. Kept the entire folder “%@”.";
+
+/* FinderBridge */
+"没有允许超右控制访达（系统设置 → 隐私与安全性 → 自动化）" = "Allow Finder control in System Settings → Privacy & Security → Automation";
+"已取消" = "Canceled";
+"访达没能选中这些文件" = "Finder couldn’t select these files";
+"那里已经有同名的文件" = "A file with that name already exists";
+"macOS 不让超右访问它" = "macOS denied access";
+"原位置已经有同名文件了，没有覆盖" = "A file already exists at the original location";
+"废纸篓里找不到它了" = "Item missing from Trash";
+"访达没能把它移回原处，请打开废纸篓手动拖回" = "Drag this item back from Trash manually";
+
+/* FinderContextReader */
+"访达上下文脚本编译失败（%@）" = "Finder script compilation failed (%@)";
+"读取访达上下文失败（%@）" = "Finder selection unavailable (%@)";
+
+/* HUD */
+"撤销中…" = "Undoing…";
+
+/* HotKeyCenter */
+"安装全局热键事件处理器失败（%@）" = "Could not install shortcut handler (%@)";
+"快捷键 %@ 登记失败（%@）" = "Could not register %@ (%@)";
+
+/* MediaOps */
+"转换 %@ 张图片为 JPG" = "Convert to JPG (%@)";
+"转换 %@ 张图片为 PNG" = "Convert to PNG (%@)";
+"转换 %@ 张图片为 HEIC" = "Convert to HEIC (%@)";
+"标准压缩 %@ 张图片" = "Standard compression (%@)";
+"更小体积压缩 %@ 张图片" = "Smaller file size (%@)";
+"「%@」打不开，可能不是支持的图片格式" = "Unrecognized image “%@”";
+"「%@」解码失败" = "Couldn’t decode “%@”";
+"已经足够小，没有生成更大的文件" = "Already optimized. Skipped larger output.";
+"图片编码失败" = "Couldn’t encode image";
+"这个格式暂时写不出来" = "Cannot export this format";
+"图片写出失败" = "Couldn’t save image";
+"这个磁盘是只读的，换到可写文件夹再合并" = "Move these PDFs to a writable folder before merging";
+"读取 PDF 页面失败，没能合并" = "Couldn’t read a PDF page";
+"合并后的页数不对，已取消" = "Page count mismatch. Merge canceled.";
+"-合并" = "-Merged";
+"没能写入合并后的 PDF" = "Couldn’t save merged PDF";
+"合并 %@ 份 PDF" = "Merge %@ PDFs";
+"「%@」打不开，可能已经损坏" = "Couldn’t read “%@”. The file may be damaged.";
+"「%@」有密码保护，没能合并。先在「预览」里解锁另存后再合并" = "Unlock “%@” in Preview and save a copy before merging";
+"「%@」里没有可合并的页面" = "“%@” has no pages";
+
+/* Notice */
+"%1$@了 %2$@ 项，另外 %3$@ 项没能%1$@" = "%1$@ completed for %2$@ and failed for %3$@";
+"「%@」没能%@" = "%2$@ failed for “%1$@”";
+"%@ 项都没能%@" = "%2$@ failed for all %1$@";
+"还有 %@ 项" = "…and %@ more";
+"这 %@ 项" = "%@ items";
+"%@已经在%@里了" = "Already in %2$@ · %1$@";
+"已%@到%@" = "%@ complete → %@";
+"已%@ %@ 项到%@" = "%@ complete (%@) → %@";
+"那里有同名的，已改名为「%@」" = "Saved as “%@” to avoid a conflict";
+"其中 %@ 项重名，已自动加上序号" = "Numbered %@ to avoid conflicts";
+"另外 %@ 项本来就在那里" = "Already there: %@";
+
+/* PeerCheck */
+"访达扩展已连接（进程 %@）" = "Finder extension connected (PID %@)";
+"拒绝了一个不是来自超右访达扩展的连接" = "Rejected an unverified connection";
+"旧版访达扩展已退出（进程 %@），访达会启动新版" = "Stopped outdated extension (PID %@)";
+"读不到自己的签名，访达扩展的请求都会被拒绝" = "Signature unavailable. Extension requests will be rejected.";
+
+/* Problem */
+"原文件已经不在了" = "The original file no longer exists";
+"没有权限" = "Permission denied";
+"「%@」里没有写入权限" = "No write access to “%@”";
+"系统错误" = "System error";
+"这个磁盘是只读的" = "This disk is read-only";
+"文件名太长" = "File name too long";
+"文件太大，这个磁盘放不下单个这么大的文件" = "This file is too large for the disk";
+"文件正在被使用" = "File in use";
+"磁盘读写出错" = "Disk I/O error";
+"磁盘已经断开" = "Disk disconnected";
+
+/* QuickPanel */
+"超右快捷面板" = "SuperRightClick Quick Panel";
+"正在读取访达选中项…" = "Reading Finder selection…";
+"可直接按键，读取完成后立即执行" = "Press a key now to run the action when ready";
+"未能读取访达选中项" = "Couldn’t read Finder selection";
+"请检查访达自动化权限，按 R 重试" = "Check Finder automation access, then press R to retry";
+"在此处新建，或打开常用目录" = "Create a file here or open a favorite folder";
+"已选 %@ 张图片" = "Selected images: %@";
+"已选 %@ 份 PDF" = "PDFs selected: %@";
+"已选 %@ 个压缩包" = "Archives selected: %@";
+"访达" = "Finder";
+"打开目录 →" = "Open →";
+"移动到 →" = "Move to →";
+"1、2 最近使用 · 3–5 固定" = "1–2 Recent · 3–5 Pinned";
+"，不可用：%@" = ", unavailable: %@";
+"撤销%@" = "Undo %@";
+"移动到…" = "Move to…";
+"合并 PDF" = "Merge PDFs";
+"复制到…" = "Copy to…";
+"隐藏隐形项" = "Hide Again";
+"~简写" = "Short (~)";
+"完整" = "Full";
+"连按→%@" = "2× → %@";
+"回车合并" = "↩ Merge";
+"小图" = "Smaller";
+"至少选中 2 份 PDF 才能合并" = "Select at least two PDFs to merge";
+"先选中图片或 PDF" = "Select images or PDFs first";
+"先剪切要粘贴的文件" = "Cut files before pasting";
+"文件已在这里，换个文件夹粘贴" = "Files already here. Paste in a different folder";
+"没有可用的编辑器，可在设置里开启" = "Enable an editor in Settings";
+"没有可用的终端，可在设置里开启" = "Enable a terminal in Settings";
+"先在访达里选中文件" = "Select files in Finder first";
+"连按 Q 两次复制%@" = "Q twice → %@";
+"先排好顺序，再按回车合并" = "Arrange the files, then press Return to merge";
+"连按 F 两次%@" = "F twice → %@";
+"连按 S 两次移到「%@」" = "Press S twice to move to “%@”";
+"连按 C 两次复制到「%@」" = "Press C twice to copy to “%@”";
+"连按 G 两次打开「%@」" = "Press G twice to open “%@”";
+"⇧D 彻底删除…" = "⇧D Delete Permanently…";
+"待粘贴 %@ 项" = "Ready to paste: %@";
+"Esc 收起" = "Esc Close";
+"「%@」未连接，请接入磁盘后再试" = "“%@” is offline. Connect the drive and try again";
+"当前文件夹" = "Current folder";
+"新建文件 ↩" = "Create File ↩";
+"输入文件名" = "Enter a filename";
+"已重名，将新建 %@" = "Name in use. Will create %@";
+"将新建 %@" = "Will create %@";
+"上次 Q" = "Last Q";
+"再按一次 Q，和上次一样" = "Press Q again to repeat";
+"↑↓ 选择 · ↩ 确定" = "↑↓ Select · ↩ Confirm";
+"打开常用目录" = "Open Favorite";
+"选择要打开的文件夹" = "Choose a folder to open";
+"还没有常用目录" = "No favorites yet";
+"前往「设置 → 常用目录」添加文件夹" = "Add folders in Settings → Favorites";
+"未连接" = "Offline";
+"上次 %@" = "Last %@";
+"再按一次 %@，和上次一样" = "Press %@ again to repeat";
+"上次 F · " = "Last F · ";
+"%@约 %@" = "%@≈ %@";
+"%@ → 约 %@" = "%@ → ≈ %@";
+"省下 %@" = "Save %@";
+"增加 %@" = "Adds %@";
+"图片处理" = "Image Tools";
+"%@ 张图片，保存在同一文件夹，保留原图" = "Images: %@ · Save copies beside originals";
+"约 %@" = "≈ %@";
+"上次 F" = "Last F";
+"估算中…" = "Estimating…";
+"质量" = "Quality";
+"无损" = "Lossless";
+"压缩图片 ↩" = "Compress ↩";
+"数字键 1–5 直接处理" = "Press 1–5 to process";
+"F 沿用上次的 %@" = "F → %@";
+"正在更新估算…" = "Updating estimate…";
+"按顺序合成 1 份，原文件保留" = "Merge in order and keep the originals";
+"拖动或点箭头换序" = "Drag or use arrows to reorder";
+"↑↓ 选择 · ⌥↑↓ 换序" = "↑↓ Select · ⌥↑↓ Reorder";
+"合并" = "Merge";
+"%@-合并.pdf" = "%@-Merged.pdf";
+"含密码保护文件，请先在「预览」中解锁另存" = "Unlock protected PDFs in Preview and save a copy first";
+"合并后 · 共 %@ 页" = "Total pages: %@";
+"合并后 · 共 %@ 份 PDF" = "PDFs to merge: %@";
+"合并 PDF ↩" = "Merge PDFs ↩";
+"还没有剪切文件" = "No files cut";
+"搜索" = "Search";
+"搜索全部动作（支持拼音首字母，如 ys / gm / tp）" = "Search actions by name or keyword";
+"没有匹配的动作" = "No matching actions";
+"按退格键重输，或按 Esc 返回" = "Delete to edit or Esc to go back";
+"↑↓ 选择 · ↩ 执行" = "↑↓ Select · ↩ Run";
+"%@ 个动作" = "Actions: %@";
+"搜索全部动作，快捷键空格" = "Search all actions, Space";
+"未固定" = "Unpinned";
+"在「设置 → 常用目录」中固定目录" = "Pin folders in Settings → Favorites";
+"数字键 %@，%@%@" = "Key %@, %@%@";
+"，未连接" = ", offline";
+"返回" = "Back";
+"返回主面板" = "Back to Quick Panel";
+"已选" = "Selected";
+"拖动排序" = "Drag to reorder";
+"有密码保护 · %@" = "Password protected · %@";
+"%@ 页 · %@" = "Pages: %@ · %@";
+"第 %@ 份，%@，%@" = "PDF %@, %@, %@";
+
+/* RenameBridge */
+"要新建后直接改名，请允许超右控制访达（系统设置 → 隐私与安全性 → 自动化）" = "To rename new files, allow SuperRightClick to control Finder in System Settings → Privacy & Security → Automation";
+"访达没有响应，没能直接进入改名" = "Finder didn’t respond. Rename the file manually";
+"要新建后直接改名，请在「辅助功能」里允许超右" = "Allow SuperRightClick in Accessibility to rename new files";
+"访达不在前台，没有进入改名" = "Bring Finder to the front to rename";
+"在访达里选中文件失败（%@）" = "Couldn’t select files in Finder (%@)";
+
+/* Shell */
+"没能运行 %@" = "Couldn’t run %@";
+"%@ 返回 %@" = "%@ exited with code %@";
+
+/* StatusBarController */
+"超右 · 棱光" = "SuperRightClick · Prism";
+"超右 · 正在处理任务" = "SuperRightClick · Working";
+"超右菜单栏弹层" = "SuperRightClick Menu";
+"打开快捷面板" = "Open Quick Panel";
+"退出超右" = "Quit SuperRightClick";
+"处理中" = "Working";
+"没有剪切项" = "Nothing cut";
+
+/* UndoCenter */
+"可撤销的操作已更新，请重新查看" = "The undo action has changed. Check again";
+"%@「%@」到%@" = "%@ “%@” to %@";
+"%@ %@ 项到%@" = "%@ %@ items to %@";
+"批量改名 %@ 项" = "Rename %@ items";
+"移到废纸篓「%@」" = "Trash “%@”";
+"移到废纸篓 %@ 项" = "Trash %@ items";
+"「%@」没能移回：%@" = "Couldn’t restore “%@”: %@";
+"已移回「%@」" = "Restored “%@”";
+"已移回 %@ 项" = "Restored %@ items";
+"已移回 %@ 项；" = "Restored %@ items. ";
+"「%@」已经被别的文件替换了，没有删除" = "Kept “%@” because it was replaced";
+"「%@」已经被修改过，没有删除" = "Kept “%@” because it was modified";
+"无法确认「%@」的内容未变，已保留整个文件夹" = "Kept the folder “%@” because its contents couldn’t be verified";
+"「%@」没能移到废纸篓：%@" = "Couldn’t move “%@” to the Trash: %@";
+"已回收 %@ 项；" = "Trashed %@ items. ";
+"新建的文件已经不在了" = "The new file is gone";
+"复制的文件已经不在了" = "The copies are gone";
+"产物已经不在了" = "The output is gone";
+"已撤销复制的「%@」" = "Removed the copy of “%@”";
+"已撤销复制的 %@ 项" = "Removed %@ copies";
+"已撤销压缩，回收了「%@」" = "Undid compression and trashed “%@”";
+"已撤销压缩，回收了 %@ 项" = "Undid compression and trashed %@ items";
+"已撤销解压，回收了「%@」" = "Undid extraction and trashed “%@”";
+"已撤销解压，回收了 %@ 项" = "Undid extraction and trashed %@ items";
+"已撤销图片处理，回收了 %@ 项" = "Undid image processing and trashed %@ items";
+"已撤销 PDF 合并，回收了「%@」" = "Undid PDF merge and trashed “%@”";
+"已撤销 PDF 合并，回收了 %@ 项" = "Undid PDF merge and trashed %@ items";
+"已撤销新建的「%@」" = "Undid creation of “%@”";
+"已撤销新建的 %@ 项" = "Undid creation of %@ items";
+"「%@」没能恢复原名：%@" = "Couldn’t restore the original name of “%@”: %@";
+"已恢复「%@」原名" = "Restored the original name of “%@”";
+"已恢复 %@ 项原名" = "Restored %@ original names";
+"已恢复 %@ 项原名；" = "Restored %@ original names. ";
+"「%@」已经不在废纸篓里了" = "“%@” is no longer in the Trash";
+"废纸篓里的「%@」已经被别的文件替换了，没有动它" = "Kept “%@” in the Trash because it was replaced";
+"。可以在「系统设置 → 隐私与安全性 → 完整磁盘访问权限」里允许超右，或打开废纸篓手动拖回" = ". Allow SuperRightClick under System Settings → Privacy & Security → Full Disk Access, or drag it back from the Trash";
+"「%@」没能移回原处：%@%@" = "Couldn’t restore “%@”: %@%@";
+
+/* Punctuation */
+"，" = ", ";
+"、" = ", ";
+"；" = ". ";
+"「%@」" = "“%@”";
+"%@：%@" = "%@: %@";
+"• %@：%@" = "• %@: %@";
+"%@（%@ %@）" = "%@ (%@ %@)";
+"%@，%@" = "%@, %@";
+"，%@" = ", %@";
+"%@，%@，%@" = "%@, %@, %@";
+
+/* Getting Started */
+"使用入门" = "Getting Started";
+"欢迎使用超右" = "Welcome to SuperRightClick";
+"超右在菜单栏运行。关闭设置后，仍可在访达中使用它。" = "SuperRightClick runs in the menu bar. Close Settings and keep working in Finder.";
+"在访达里点右键" = "Right-click in Finder";
+"在系统设置中找到访达扩展并打开「超右」，然后回到这里查看状态。" = "Turn on SuperRightClick under Finder Extensions in System Settings, then return here to check the status.";
+"试试快捷面板" = "Try the Quick Panel";
+"选中文件，按 %@ 打开面板" = "Select a file and press %@";
+"按 Q 选择路径格式，按空格搜索，按 Esc 退出。" = "Press Q for path formats, Space to search or Esc to close.";
+"辅助功能和完整磁盘访问权限均为可选，可在「通用」中按需开启。" = "Accessibility and Full Disk Access are optional. Manage them under General.";
+"打开访达" = "Open Finder";
+"自动化" = "Automation";
+"首次打开面板时，允许超右控制访达以读取选中项。若曾拒绝，可在这里更改。" = "Allow Finder control when you first open the panel to read your selection. If you declined, change it here.";

@@ -7,10 +7,10 @@ enum Archive {
     static func compress(_ sources: [URL]) throws -> FileOps.Output {
         guard !sources.isEmpty else { throw Problem.gone }
         for source in sources where FileOps.Item(source, followLinks: false) == .missing {
-            throw Problem(reason: "「\(source.lastPathComponent)」已经不在了", isGone: true)
+            throw Problem(reason: L10n.text("「%@」已经不在了", source.lastPathComponent), isGone: true)
         }
         let folder = sources[0].deletingLastPathComponent()
-        let name = sources.count == 1 ? FileOps.splitName(sources[0]).base : "归档"
+        let name = sources.count == 1 ? FileOps.splitName(sources[0]).base : L10n.text("归档")
         let root = commonFolder(of: sources)
         let members = sources.map { String($0.path.dropFirst(root == "/" ? 1 : root.count + 1)) }
 
@@ -25,7 +25,7 @@ enum Archive {
                 "--no-mac-metadata", "--no-xattrs", "--no-acls", "--no-fflags",
                 "-cf", zip.path, "--null", "-T", list.path,
             ], in: URL(fileURLWithPath: root, isDirectory: true), environment: utf8)
-            guard result.succeeded else { throw reason(result, otherwise: "系统的压缩工具没有成功") }
+            guard result.succeeded else { throw reason(result, otherwise: L10n.text("系统的压缩工具没有成功")) }
             return try FileOps.publish(zip, base: name, ext: "zip", in: folder)
         }
     }
@@ -47,7 +47,7 @@ enum Archive {
         guard FileOps.Item(zip) != .missing else { throw Problem.gone }
         let index = ZipIndex(zip)
         if index?.isEncrypted == true {
-            throw Problem(reason: "这个压缩包有密码。双击它，用系统自带的解压工具输入密码")
+            throw Problem(reason: L10n.text("这个压缩包有密码。双击它，用系统自带的解压工具输入密码"))
         }
         let folder = zip.deletingLastPathComponent()
         let name = FileOps.splitName(zip).base
@@ -63,12 +63,12 @@ enum Archive {
             } else {
                 result = Shell.run("/usr/bin/ditto", ["-x", "-k", zip.path, workspace.path])
             }
-            guard result.succeeded else { throw reason(result, otherwise: "压缩包已经损坏，或者不是 ZIP 格式") }
+            guard result.succeeded else { throw reason(result, otherwise: L10n.text("压缩包已经损坏，或者不是 ZIP 格式")) }
 
             let fm = FileManager.default
             let contents = try fm.contentsOfDirectory(at: workspace, includingPropertiesForKeys: [.isDirectoryKey])
                 .filter { !["__MACOSX", ".DS_Store"].contains($0.lastPathComponent) }
-            guard !contents.isEmpty else { throw Problem(reason: "压缩包是空的") }
+            guard !contents.isEmpty else { throw Problem(reason: L10n.text("压缩包是空的")) }
             // proj.zip 里本来就只有一个 proj 文件夹时，不再套一层 proj/proj
             let only = contents.count == 1 ? contents[0] : nil
             let unwrap = only.map { FileOps.Item($0, followLinks: false).isFolder == true
@@ -118,9 +118,9 @@ enum Archive {
 
     private static func reason(_ result: Shell.Result, otherwise: String) -> Problem {
         let output = result.output
-        if output.contains("No space left") { return Problem(reason: "磁盘空间不够") }
+        if output.contains("No space left") { return Problem(reason: L10n.text("磁盘空间不够")) }
         if output.contains("Permission denied") || output.contains("Operation not permitted") {
-            return Problem(reason: "里面有文件没有读取权限")
+            return Problem(reason: L10n.text("里面有文件没有读取权限"))
         }
         return Problem(reason: otherwise)
     }

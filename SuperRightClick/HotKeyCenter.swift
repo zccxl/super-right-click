@@ -94,7 +94,7 @@ final class HotKeyCenter {
         let status = InstallEventHandler(GetApplicationEventTarget(), Self.hotKeyCallback, 1, &eventType,
                                          Unmanaged.passUnretained(self).toOpaque(), &eventHandlerRef)
         if status != noErr {
-            AppLog.write("安装全局热键事件处理器失败（\(status)）")
+            AppLog.write(L10n.text("安装全局热键事件处理器失败（%@）", status))
         }
     }
 
@@ -123,7 +123,7 @@ final class HotKeyCenter {
         let status = RegisterEventHotKey(UInt32(spec.keyCode), UInt32(spec.modifiers), id,
                                          GetApplicationEventTarget(), 0, &ref)
         guard status == noErr, let ref else {
-            AppLog.write("快捷键 \(spec.displayString) 登记失败（\(status)）")
+            AppLog.write(L10n.text("快捷键 %@ 登记失败（%@）", spec.displayString, status))
             return
         }
         hotKeyRef = ref

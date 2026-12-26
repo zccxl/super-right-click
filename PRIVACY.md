@@ -11,7 +11,7 @@
 | 辅助功能 | 给访达发送按键，例如新建后进入改名、立即切换隐藏文件显示 | 可以手动改名。缺少权限时切换隐藏文件显示可能会重启访达 |
 | 文件与文件夹 | 读取或写入用户选择的受保护目录 | 按具体目录授权，或选择其他目录 |
 | 完整磁盘访问权限 | 部分受保护位置、从废纸篓移回时可能需要 | 可选。操作受阻时先检查文件读写和目录授权，也可以在访达里手动移回 |
-| 登录项 | 首次运行会尝试登记登录时自动启动，以便使用快捷键 | 在「超右 → 设置 → 通用」随时关闭 |
+| 登录项 | 登录后自动运行主程序，以便使用快捷键 | 新安装默认关闭。在「使用入门」或「通用」中自行开启。升级沿用系统现有设置 |
 
 「仍要打开」是 macOS 对特定下载应用的启动例外。文件权限控制程序运行之后可以访问的位置。可以在「系统设置 → 隐私与安全性」中检查和撤销已授予的权限。
 
@@ -36,4 +36,4 @@
 
 Processing runs locally. There are no accounts, analytics or automatic crash uploads. The sandboxed Finder extension sends action requests and paths to the app over IPv4 loopback. The app checks the connecting process and its signature. Configured folders, templates, preferences and pending cuts persist in Application Support. The extension caches the last configuration in its sandbox preferences. The latest undo record lives in memory. Logs rotate locally. Remove private details before sharing excerpts, especially from older builds.
 
-Finder automation reads selections on demand. Accessibility supports Finder keystrokes. Full Disk Access is optional for protected locations and some Trash restores. On first launch the app attempts to register as a login item. To uninstall, disable login and the extension, finish pending operations, quit and remove the app. The paths above identify its local configuration and logs. External apps, cloud folders and the system clipboard follow their own settings.
+Finder automation reads selections on demand. Accessibility supports Finder keystrokes. Full Disk Access is optional for protected locations and some Trash restores. Open at Login is opt-in on new installations. Upgrades keep your existing login item setting. To uninstall, disable login and the extension, finish pending operations, quit and remove the app. The paths above identify its local configuration and logs. External apps, cloud folders and the system clipboard follow their own settings.

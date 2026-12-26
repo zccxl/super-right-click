@@ -44,13 +44,13 @@ enum BatchRenameConflict: Equatable {
     var message: String {
         switch self {
         case .invalidCharacters:
-            return "文件名不能包含 / 或 :"
+            return L10n.text("文件名不能包含 / 或 :")
         case .emptyName:
-            return "改完后文件名不能为空"
+            return L10n.text("改完后文件名不能为空")
         case .duplicateTarget(let name):
-            return "与另一项的新名字「\(name)」重复，请调整规则或开启编号"
+            return L10n.text("与另一项的新名字「%@」重复，请调整规则或开启编号", name)
         case .occupiedByUnselected(let name):
-            return "文件夹里已有未选中的「\(name)」"
+            return L10n.text("文件夹里已有未选中的「%@」", name)
         }
     }
 }

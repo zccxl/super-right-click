@@ -416,7 +416,7 @@ final class HUD {
     private let titleLabel = HUD.makeLabel(size: 14, weight: .semibold, lines: 2)
     private let detailLabel = HUD.makeLabel(size: 12, weight: .regular, lines: 5)
     private let progressTrack = HUDProgressBar()
-    private let undoButton = PrismButton(title: "撤销", style: .neutral)
+    private let undoButton = PrismButton(title: L10n.text("撤销"), style: .neutral)
     private let hoverView = HUDHoverOverlay()
 
     private var waiting: [Notice] = []
@@ -566,25 +566,13 @@ final class HUD {
         isVisible = true
         presentationToken += 1
 
-        if !wasVisible && !PrismStyle.reduceMotion {
-            var startFrame = fullFrame
-            startFrame.origin.y += 4
-            panel.setFrame(startFrame, display: true)
-            panel.alphaValue = 0
-            panel.orderFrontRegardless()
-            NSAnimationContext.runAnimationGroup { ctx in
-                ctx.duration = 0.155
-                ctx.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 0.82, 0.25, 1.0)
-                panel.animator().setFrame(fullFrame, display: true)
-                panel.animator().alphaValue = 1
-            }
-        } else {
-            panel.setFrame(fullFrame, display: true)
-            panel.orderFrontRegardless()
-            NSAnimationContext.runAnimationGroup { ctx in
-                ctx.duration = PrismStyle.reduceMotion ? 0.10 : 0.13
-                panel.animator().alphaValue = 1
-            }
+        // 快速任务可能在入场动画结束前切到可撤销状态。只淡入，避免旧动画写回进度条的尺寸。
+        panel.setFrame(fullFrame, display: true)
+        if !wasVisible { panel.alphaValue = 0 }
+        panel.orderFrontRegardless()
+        NSAnimationContext.runAnimationGroup { ctx in
+            ctx.duration = PrismStyle.reduceMotion ? 0.10 : 0.15
+            panel.animator().alphaValue = 1
         }
 
         // 失败至少保底 2.5 秒不被顶掉
@@ -628,7 +616,7 @@ final class HUD {
 
         undoButton.isHidden = !notice.isUndoable
         undoButton.isEnabled = !isUndoing
-        undoButton.title = notice.undoLabel ?? "撤销"
+        undoButton.title = notice.undoLabel ?? L10n.text("撤销")
         undoButton.updateAppearance()
         undoButton.setAccessibilityLabel(undoButton.title)
 
@@ -655,7 +643,7 @@ final class HUD {
         timer?.invalidate()
         timer = nil
         undoButton.isEnabled = false
-        undoButton.title = "撤销中…"
+        undoButton.title = L10n.text("撤销中…")
         undoButton.updateAppearance()
 
         let token = presentationToken
@@ -676,7 +664,7 @@ final class HUD {
                     self.advance(after: 2.2)
                     self.announce(done)
                 case .failure(let problem):
-                    let fail = Notice(kind: .failure, title: "没能撤销", detail: problem.reason, seconds: 3.5)
+                    let fail = Notice(kind: .failure, title: L10n.text("没能撤销"), detail: problem.reason, seconds: 3.5)
                     self.currentNotice = fail
                     self.panel.ignoresMouseEvents = true
                     self.hoverView.trackingEnabled = false
@@ -744,7 +732,7 @@ final class HUD {
     }
 
     private func announce(_ notice: Notice) {
-        let text = [notice.title, notice.detail].compactMap { $0 }.joined(separator: "，")
+        let text = [notice.title, notice.detail].compactMap { $0 }.joined(separator: L10n.text("，"))
         NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested,
                              userInfo: [.announcement: text, .priority: NSAccessibilityPriorityLevel.high.rawValue])
     }

@@ -36,6 +36,9 @@ centered("超右 SuperRightClick", y: H - 78, size: 24, weight: .bold,
 centered("将左侧图标拖到右侧 Applications 文件夹完成安装", y: H - 104, size: 13, weight: .regular,
          color: NSColor(srgbRed: 0.35, green: 0.42, blue: 0.55, alpha: 1))
 
+centered("Drag SuperRightClick to Applications to install.", y: H - 124, size: 13, weight: .regular,
+         color: NSColor(srgbRed: 0.35, green: 0.42, blue: 0.55, alpha: 1))
+
 // 中间箭头，和两个图标的中心对齐（这里从左下角算，400 - 230 = 170）
 let arrow = NSBezierPath()
 arrow.lineWidth = 7

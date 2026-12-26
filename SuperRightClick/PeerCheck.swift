@@ -38,7 +38,7 @@ enum PeerCheck {
             lock.lock()
             verified = verified.filter { Identity($0.pid) == $0 }.union([identity])
             lock.unlock()
-            AppLog.write("访达扩展已连接（进程 \(pid)）")
+            AppLog.write(L10n.text("访达扩展已连接（进程 %@）", pid))
             return true
         }
 
@@ -47,7 +47,7 @@ enum PeerCheck {
         let count = rejections
         lock.unlock()
         // 有程序不停来连时，不让日志被刷屏
-        if count <= 20 { AppLog.write("拒绝了一个不是来自超右访达扩展的连接") }
+        if count <= 20 { AppLog.write(L10n.text("拒绝了一个不是来自超右访达扩展的连接")) }
         return false
     }
 
@@ -55,7 +55,7 @@ enum PeerCheck {
     /// 让它退出，访达随后会启动新的
     static func retireStaleExtension() {
         for pid in extensionProcesses() where signatureStatus(pid) == errSecCSStaticCodeChanged {
-            AppLog.write("旧版访达扩展已退出（进程 \(pid)），访达会启动新版")
+            AppLog.write(L10n.text("旧版访达扩展已退出（进程 %@），访达会启动新版", pid))
             kill(pid, SIGTERM)
         }
     }
@@ -75,7 +75,7 @@ enum PeerCheck {
               SecCodeCopyDesignatedRequirement(onDisk, [], &mine) == errSecSuccess, let mine,
               SecRequirementCopyString(mine, [], &text) == errSecSuccess, let text = text as String?,
               text.contains("identifier \"\(id)\"") else {
-            AppLog.write("读不到自己的签名，访达扩展的请求都会被拒绝")
+            AppLog.write(L10n.text("读不到自己的签名，访达扩展的请求都会被拒绝"))
             return nil
         }
         let wanted = text.replacingOccurrences(of: "identifier \"\(id)\"",

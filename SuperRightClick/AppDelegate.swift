@@ -1,5 +1,4 @@
 import AppKit
-import ServiceManagement
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     // 设置界面与批量改名台同在独立 SettingsUI.framework 中，按需 dlopen 加载，
@@ -13,7 +12,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         ConfigStore.onTrouble = { message in
             DispatchQueue.main.async {
-                HUD.shared.show(Notice(kind: .failure, title: "设置文件出过问题", detail: message))
+                HUD.shared.show(Notice(kind: .failure, title: L10n.text("设置文件出过问题"), detail: message))
             }
         }
         // 要在通道启动之前判断：扩展一连上来就会读取配置，顺手把默认配置建出来
@@ -47,11 +46,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
         quitGracefullyOnTerminate()
 
-        // 首次启动：自动注册开机自启（动作执行依赖主 App 常驻），并弹出设置页引导开启扩展
         if firstLaunch {
             _ = ConfigStore.load()
-            try? SMAppService.mainApp.register()
-            showSettings(pane: nil)
+            showSettings(pane: "welcome")
         }
 
         // 自测：--selftest 启动参数在桌面新建一个文件，验证执行链路
@@ -80,7 +77,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         HotKeyCenter.shared.stop()
         StatusBarController.shared.remove()
         if let configObserver { NotificationCenter.default.removeObserver(configObserver) }
-        AppLog.write("超右已退出")
+        AppLog.write(L10n.text("超右已退出"))
         AppLog.flush()
     }
 
@@ -102,7 +99,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if let handle = settingsFrameworkHandle { return handle }
         let framework = Bundle.main.privateFrameworksURL?.appendingPathComponent("SettingsUI.framework/SettingsUI")
         guard let handle = dlopen(framework?.path, RTLD_NOW) else {
-            AppLog.write("设置界面加载失败，请检查 SettingsUI.framework")
+            AppLog.write(L10n.text("设置界面加载失败，请检查 SettingsUI.framework"))
             return nil
         }
         settingsFrameworkHandle = handle
@@ -117,7 +114,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             return pane.withCString { Unmanaged<NSWindow>.fromOpaque(create($0)).takeRetainedValue() }
         }
         guard let symbol = dlsym(handle, "src_createSettingsWindow") else {
-            AppLog.write("设置界面符号缺失：\(String(cString: dlerror()))")
+            AppLog.write(L10n.text("设置界面符号缺失：%@", String(cString: dlerror())))
             return nil
         }
         typealias CreateFn = @convention(c) () -> UnsafeMutableRawPointer
@@ -130,7 +127,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
               let symbol = dlsym(handle, "src_createBatchRenameWindow"),
               let data = try? JSONEncoder().encode(urls.map(\.path)),
               let json = String(data: data, encoding: .utf8) else {
-            AppLog.write("批量改名界面加载失败")
+            AppLog.write(L10n.text("批量改名界面加载失败"))
             return nil
         }
         typealias CreateFn = @convention(c) (UnsafePointer<CChar>) -> UnsafeMutableRawPointer
@@ -145,7 +142,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func showSettings(pane: String? = nil) {
         if settingsWindow == nil {
             guard let window = loadSettingsWindow(pane: pane) else {
-                HUD.shared.show(Notice(kind: .failure, title: "设置打不开", detail: "超右的文件不完整，请重新安装一次"))
+                HUD.shared.show(Notice(kind: .failure, title: L10n.text("设置打不开"), detail: L10n.text("超右的文件不完整，请重新安装一次")))
                 return
             }
             window.delegate = self
@@ -159,12 +156,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func showBatchRename(urls: [URL]) {
         guard !urls.isEmpty else {
-            HUD.shared.show(Notice(kind: .info, title: "请先选中要改名的文件"))
+            HUD.shared.show(Notice(kind: .info, title: L10n.text("请先选中要改名的文件")))
             return
         }
         batchRenameWindow?.close()
         guard let window = loadBatchRenameWindow(urls: urls) else {
-            HUD.shared.show(Notice(kind: .failure, title: "批量改名打不开", detail: "超右的文件不完整，请重新安装一次"))
+            HUD.shared.show(Notice(kind: .failure, title: L10n.text("批量改名打不开"), detail: L10n.text("超右的文件不完整，请重新安装一次")))
             return
         }
         window.delegate = self
@@ -198,21 +195,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         func item(_ title: String, _ action: Selector, _ key: String) -> NSMenuItem {
             NSMenuItem(title: title, action: action, keyEquivalent: key)
         }
-        let settings = item("设置…", #selector(showSettingsAction), ",")
+        let settings = item(L10n.text("设置…"), #selector(showSettingsAction), ",")
         settings.target = self
-        add("超右", [settings])
-        add("编辑", [
-            item("撤销", Selector(("undo:")), "z"),
-            item("重做", Selector(("redo:")), "Z"),
+        add(L10n.text("超右"), [settings])
+        add(L10n.text("编辑"), [
+            item(L10n.text("撤销"), Selector(("undo:")), "z"),
+            item(L10n.text("重做"), Selector(("redo:")), "Z"),
             .separator(),
-            item("剪切", #selector(NSText.cut(_:)), "x"),
-            item("拷贝", #selector(NSText.copy(_:)), "c"),
-            item("粘贴", #selector(NSText.paste(_:)), "v"),
-            item("全选", #selector(NSText.selectAll(_:)), "a"),
+            item(L10n.text("剪切"), #selector(NSText.cut(_:)), "x"),
+            item(L10n.text("拷贝"), #selector(NSText.copy(_:)), "c"),
+            item(L10n.text("粘贴"), #selector(NSText.paste(_:)), "v"),
+            item(L10n.text("全选"), #selector(NSText.selectAll(_:)), "a"),
         ])
-        add("窗口", [
-            item("最小化", #selector(NSWindow.performMiniaturize(_:)), "m"),
-            item("关闭", #selector(NSWindow.performClose(_:)), "w"),
+        add(L10n.text("窗口"), [
+            item(L10n.text("最小化"), #selector(NSWindow.performMiniaturize(_:)), "m"),
+            item(L10n.text("关闭"), #selector(NSWindow.performClose(_:)), "w"),
         ])
         NSApp.mainMenu = main
     }

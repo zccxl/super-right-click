@@ -43,19 +43,19 @@ enum PathCopyFormat: String, Codable, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .shell: return "终端路径"
-        case .tilde: return "用 ~ 简写"
-        case .markdown: return "Markdown 链接"
-        case .absolute: return "完整路径"
+        case .shell: return L10n.text("终端路径")
+        case .tilde: return L10n.text("用 ~ 简写")
+        case .markdown: return L10n.text("Markdown 链接")
+        case .absolute: return L10n.text("完整路径")
         }
     }
 
     var shortLabel: String {
         switch self {
-        case .shell: return "终端路径"
-        case .tilde: return "~ 简写"
+        case .shell: return L10n.text("终端路径")
+        case .tilde: return L10n.text("~ 简写")
         case .markdown: return "Markdown"
-        case .absolute: return "完整路径"
+        case .absolute: return L10n.text("完整路径")
         }
     }
 
@@ -138,21 +138,21 @@ enum ImageProcessPreset: String, Codable, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .jpg: return "转为 JPG"
-        case .png: return "转为 PNG"
-        case .heic: return "转为 HEIC"
-        case .compressStandard: return "压缩图片（标准）"
-        case .compressSmall: return "压缩图片（更小体积）"
+        case .jpg: return L10n.text("转为 JPG")
+        case .png: return L10n.text("转为 PNG")
+        case .heic: return L10n.text("转为 HEIC")
+        case .compressStandard: return L10n.text("压缩图片（标准）")
+        case .compressSmall: return L10n.text("压缩图片（更小体积）")
         }
     }
 
     var shortLabel: String {
         switch self {
-        case .jpg: return "转为 JPG"
-        case .png: return "转为 PNG"
-        case .heic: return "转为 HEIC"
-        case .compressStandard: return "标准压缩"
-        case .compressSmall: return "更小体积"
+        case .jpg: return L10n.text("转为 JPG")
+        case .png: return L10n.text("转为 PNG")
+        case .heic: return L10n.text("转为 HEIC")
+        case .compressStandard: return L10n.text("标准压缩")
+        case .compressSmall: return L10n.text("更小体积")
         }
     }
 

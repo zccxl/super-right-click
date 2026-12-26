@@ -113,7 +113,7 @@ struct HotKeySpec: Codable, Equatable {
             18: "1", 19: "2", 20: "3", 21: "4", 22: "6", 23: "5", 24: "=", 25: "9", 26: "7",
             27: "-", 28: "8", 29: "0", 30: "]", 31: "O", 32: "U", 33: "[", 34: "I", 35: "P",
             37: "L", 38: "J", 39: "'", 40: "K", 41: ";", 42: "\\", 43: ",", 44: "/", 45: "N",
-            46: "M", 47: ".", 48: "Tab", 49: "空格", 50: "`",
+            46: "M", 47: ".", 48: "Tab", 49: L10n.text("空格"), 50: "`",
             36: "↩", 51: "⌫", 53: "Esc",
         ]
         return map[keyCode] ?? "#\(keyCode)"
@@ -328,6 +328,9 @@ extension OpenInApp {
         id = try c.decode(String.self, forKey: .id)
         bundleID = try c.decode(String.self, forKey: .bundleID)
         name = c.value(.name, or: id)
+        if id == "terminal", bundleID == "com.apple.Terminal" {
+            name = L10n.defaultName(name, source: "终端")
+        }
         symbol = c.value(.symbol, or: "app")
         launchMode = c.value(.launchMode, or: .openPath)
         category = c.value(.category, or: "editor")
@@ -341,11 +344,17 @@ extension TemplateItem {
         id = try c.decode(String.self, forKey: .id)
         ext = try c.decode(String.self, forKey: .ext)
         name = c.value(.name, or: ext)
-        baseName = c.value(.baseName, or: "未命名")
+        baseName = c.value(.baseName, or: L10n.text("未命名"))
         symbol = c.value(.symbol, or: "doc.fill")
         kind = c.value(.kind, or: .suffix)
         builtinKey = try? c.decodeIfPresent(String.self, forKey: .builtinKey)
         customPath = try? c.decodeIfPresent(String.self, forKey: .customPath)
+        let templateID = id
+        if kind == .builtin, let original = ConfigStore.templateDefaults.first(where: { $0.id == templateID }),
+           original.builtinKey == builtinKey, original.ext == ext {
+            name = L10n.defaultName(name, source: original.name)
+            baseName = L10n.defaultName(baseName, source: original.baseName)
+        }
         initialContent = try? c.decodeIfPresent(String.self, forKey: .initialContent)
         isEnabled = c.value(.isEnabled, or: true)
     }
@@ -357,6 +366,10 @@ extension FolderItem {
         id = try c.decode(String.self, forKey: .id)
         path = try c.decode(String.self, forKey: .path)
         name = c.value(.name, or: (path as NSString).lastPathComponent)
+        let folderID = id
+        if let original = ConfigStore.folderDefaults.first(where: { "folder." + $0.1 == folderID }) {
+            name = L10n.defaultName(name, source: original.0)
+        }
         isEnabled = c.value(.isEnabled, or: true)
     }
 }

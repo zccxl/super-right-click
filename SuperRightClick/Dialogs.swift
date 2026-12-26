@@ -10,16 +10,16 @@ enum Dialogs {
     static func confirmDelete(_ urls: [URL], proceed: @escaping () -> Void) {
         present {
             let title = urls.count == 1
-                ? "彻底删除「\(urls[0].lastPathComponent)」？"
-                : "彻底删除这 \(urls.count) 项？"
+                ? L10n.text("彻底删除「%@」？", urls[0].lastPathComponent)
+                : L10n.text("彻底删除这 %@ 项？", urls.count)
             let files = urls.prefix(4).map(\.lastPathComponent)
-                + (urls.count > 4 ? ["……等 \(urls.count) 项"] : [])
+                + (urls.count > 4 ? [L10n.text("……等 %@ 项", urls.count)] : [])
             let confirmed = PrismDialogPanel.runModal(
                 kind: .delete(files: files),
                 title: title,
-                detail: "删除后在废纸篓里也找不回来。",
-                cancelTitle: "取消",
-                confirmTitle: "彻底删除",
+                detail: L10n.text("删除后在废纸篓里也找不回来。"),
+                cancelTitle: L10n.text("取消"),
+                confirmTitle: L10n.text("彻底删除"),
                 isDestructive: true
             )
             if confirmed { proceed() }
@@ -35,10 +35,10 @@ enum Dialogs {
         present {
             let confirmed = PrismDialogPanel.runModal(
                 kind: .privacy,
-                title: "超右没有权限访问「\(url.lastPathComponent)」",
-                detail: "请检查文件的读写权限及「隐私与安全性 → 文件与文件夹」。受保护的位置可能还需要完整磁盘访问权限。",
-                cancelTitle: "以后再说",
-                confirmTitle: "打开系统设置",
+                title: L10n.text("超右没有权限访问「%@」", url.lastPathComponent),
+                detail: L10n.text("请检查文件的读写权限及「隐私与安全性 → 文件与文件夹」。受保护的位置可能还需要完整磁盘访问权限。"),
+                cancelTitle: L10n.text("以后再说"),
+                confirmTitle: L10n.text("打开系统设置"),
                 isDestructive: false
             )
             if confirmed { SystemSettings.open(.filesAndFolders) }
@@ -237,7 +237,7 @@ private final class PrismDialogPanel: NSPanel {
         case 36, 76: // Return / NumpadEnter
             if isDestructive {
                 // 彻底删除铁律：回车始终拦截，绝不误删
-                hintLabel.stringValue = "请点击「彻底删除」确认，或按 Esc 取消"
+                hintLabel.stringValue = L10n.text("请点击「彻底删除」确认，或按 Esc 取消")
                 hintLabel.isHidden = false
                 contentView?.layoutSubtreeIfNeeded()
                 if let size = contentView?.fittingSize {

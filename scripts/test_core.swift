@@ -18,8 +18,32 @@ enum TestCore {
     static var testTrash: URL!
 
     static func main() {
+        if CommandLine.arguments.contains("--test-english") {
+            run("English UI and existing settings", testEnglish)
+            exit(failures.isEmpty ? 0 : 1)
+        }
         runTests()
         exit(failures.isEmpty ? 0 : 1)
+    }
+
+    static func testEnglish() throws {
+        try check(!L10n.isChinese && L10n.text("复制路径") == "Copy Path", "English resources missing")
+        var saved = ConfigStore.makeDefault()
+        saved.templates = ConfigStore.templateDefaults
+        saved.templates[0].baseName = "我的笔记 %1$@"
+        saved.folders = [
+            FolderItem(id: "folder.Downloads", name: "下载", path: "/test/Downloads"),
+            FolderItem(id: "custom", name: "下载", path: "/test/下载"),
+        ]
+        let data = try JSONEncoder().encode(saved)
+        let config = try JSONDecoder().decode(AppConfig.self, from: data)
+        try check(config.templates[0].title == "Text File", "Localize the built-in display name")
+        try check(config.templates[0].baseName == "我的笔记 %1$@", "Keep custom base names")
+        try check(config.folders[0].name == "Downloads" && config.folders[1].name == "下载", "Folder IDs")
+        try check(config.folders[1].path == "/test/下载", "Keep paths verbatim")
+        let problem = Problem.cannotWrite(URL(fileURLWithPath: "/tmp/报告 %@"))
+        try check(problem.isWriteDenied && problem.reason == "No write access to “报告 %@”", "Permission errors")
+        try check(L10n.text("「%@」没能%@", "x", "Copy") == "Copy failed for “x”", "Positional arguments")
     }
 
     static func runTests() {
@@ -46,6 +70,13 @@ enum TestCore {
         }
 
         run("配置向后兼容（2.1.0 → v3）", testConfigBackwardCompatibility)
+        run("中文界面与英文配置", {
+            try check(L10n.isChinese && L10n.text("复制路径") == "复制路径", "中文界面")
+            let saved = FolderItem(id: "folder.Desktop", name: "Desktop", path: "/test/Desktop")
+            let data = try JSONEncoder().encode(saved)
+            let folder = try JSONDecoder().decode(FolderItem.self, from: data)
+            try check(folder.name == "桌面" && folder.path == saved.path, "保留路径，只转换内置名称")
+        })
         run("路径格式化（4 种格式）", testPathFormatting)
         run("批量改名规划（规则/冲突/拓扑）", testBatchRenamePlanning)
         run("批量改名真实文件系统（链/环/回滚）", testBatchRenameExecution)

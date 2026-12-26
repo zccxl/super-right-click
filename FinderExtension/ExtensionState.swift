@@ -73,7 +73,7 @@ final class ExtensionState {
 
     func runAction(tag: Int) {
         guard let action = actions.removeValue(forKey: tag) else {
-            AppLog.write("点了菜单，但找不到对应的动作（\(tag)）")
+            AppLog.write(L10n.text("点了菜单，但找不到对应的动作（%@）", tag))
             NSSound.beep()
             return
         }
@@ -102,12 +102,12 @@ final class ExtensionState {
             }
             Thread.sleep(forTimeInterval: 0.15)
         } while Date() < deadline
-        AppLog.write("动作没能送到主程序：\(message.kind?.rawValue ?? "")")
+        AppLog.write(L10n.text("动作没能送到主程序：%@", message.kind?.rawValue ?? ""))
         NSSound.beep()
     }
 
     private func launchMainApp() {
-        AppLog.write("主程序没有运行，正在启动")
+        AppLog.write(L10n.text("主程序没有运行，正在启动"))
         // 扩展就装在主程序里面：超右.app/Contents/PlugIns/FinderExtension.appex
         let app = Bundle.main.bundleURL.deletingLastPathComponent().deletingLastPathComponent()
             .deletingLastPathComponent()
@@ -115,7 +115,7 @@ final class ExtensionState {
         configuration.activates = false
         configuration.addsToRecentItems = false
         NSWorkspace.shared.openApplication(at: app, configuration: configuration) { _, error in
-            if let error { AppLog.write("主程序启动失败", error: error) }
+            if let error { AppLog.write(L10n.text("主程序启动失败"), error: error) }
         }
     }
 

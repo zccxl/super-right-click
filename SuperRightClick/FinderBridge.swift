@@ -3,7 +3,7 @@ import AppKit
 /// 请访达代办
 enum FinderBridge {
     private static let automationDenied = Problem(
-        reason: "没有允许超右控制访达（系统设置 → 隐私与安全性 → 自动化）"
+        reason: L10n.text("没有允许超右控制访达（系统设置 → 隐私与安全性 → 自动化）")
     )
 
     /// 测试时可关掉，避免在跑测试时弹出访达窗口
@@ -43,8 +43,8 @@ enum FinderBridge {
         guard !result.succeeded else { return nil }
         switch errorNumber(result.output) {
         case -1743: return automationDenied
-        case -128: return Problem(reason: "已取消")
-        default: return Problem(reason: "访达没能选中这些文件")
+        case -128: return Problem(reason: L10n.text("已取消"))
+        default: return Problem(reason: L10n.text("访达没能选中这些文件"))
         }
     }
 
@@ -90,9 +90,9 @@ enum FinderBridge {
             switch errorNumber(result.output) {
             case -1743:
                 return (nil, automationDenied)
-            case -128: return (nil, Problem(reason: "已取消"))
-            case -15267, -48: return (nil, Problem(reason: "那里已经有同名的文件"))
-            default: return (nil, Problem(reason: "macOS 不让超右访问它", isPrivacyBlock: true))
+            case -128: return (nil, Problem(reason: L10n.text("已取消")))
+            case -15267, -48: return (nil, Problem(reason: L10n.text("那里已经有同名的文件")))
+            default: return (nil, Problem(reason: L10n.text("macOS 不让超右访问它"), isPrivacyBlock: true))
             }
         }
         // osascript 额外写一个换行符，保留文件名本身的空白字符。
@@ -139,11 +139,11 @@ enum FinderBridge {
         switch errorNumber(result.output) {
         case -1743:
             return automationDenied
-        case -128: return Problem(reason: "已取消")
-        case -15267, -48: return Problem(reason: "原位置已经有同名文件了，没有覆盖")
-        case -1728: return Problem(reason: "废纸篓里找不到它了", isGone: true)
+        case -128: return Problem(reason: L10n.text("已取消"))
+        case -15267, -48: return Problem(reason: L10n.text("原位置已经有同名文件了，没有覆盖"))
+        case -1728: return Problem(reason: L10n.text("废纸篓里找不到它了"), isGone: true)
         default:
-            return Problem(reason: "访达没能把它移回原处，请打开废纸篓手动拖回", isPrivacyBlock: true)
+            return Problem(reason: L10n.text("访达没能把它移回原处，请打开废纸篓手动拖回"), isPrivacyBlock: true)
         }
     }
 

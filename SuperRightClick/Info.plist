@@ -3,9 +3,9 @@
 <plist version="1.0">
 <dict>
 	<key>CFBundleDevelopmentRegion</key>
-	<string>zh-Hans</string>
+	<string>en</string>
 	<key>CFBundleDisplayName</key>
-	<string>超右</string>
+	<string>SuperRightClick</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIconFile</key>
@@ -16,6 +16,7 @@
 	<string>6.0</string>
 	<key>CFBundleLocalizations</key>
 	<array>
+		<string>en</string>
 		<string>zh-Hans</string>
 	</array>
 	<key>CFBundleName</key>
@@ -31,7 +32,7 @@
 	<key>LSUIElement</key>
 	<true/>
 	<key>NSAppleEventsUsageDescription</key>
-	<string>超右会请访达帮忙：读取当前选中项以显示快捷面板、选中刚新建的文件并进入改名，以及在需要时移动或恢复文件。</string>
+	<string>SuperRightClick asks Finder to read your selection for the Quick Panel, rename new files and move or restore items when needed.</string>
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
 </dict>

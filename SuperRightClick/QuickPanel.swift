@@ -167,11 +167,11 @@ private final class QuickPrismPanel: NSPanel {
     private weak var imageNamesLabel: NSTextField?
     private weak var focusedPDFRow: NSView?
     private var pdfItems: [PDFItemInfo] = []
-    private var newFileBaseName: String = "新建Markdown"
+    private var newFileBaseName: String = L10n.text("新建Markdown")
     private var newFileSuffix: String = "md"
 
     // 视图与图层
-    private var panelWidth: CGFloat = 476
+    private var panelWidth: CGFloat = L10n.isChinese ? 476 : 536
     private let shadowMargin: CGFloat = 28
     private let shadowHost = PrismShadowHost(margin: 28, cornerRadius: 24)
     private let glass = PrismGlassView(cornerRadius: 24)
@@ -275,7 +275,7 @@ private final class QuickPrismPanel: NSPanel {
         ])
 
         setAccessibilityRole(.popover)
-        setAccessibilityLabel("超右快捷面板")
+        setAccessibilityLabel(L10n.text("超右快捷面板"))
 
         rebuildUI()
         installPointerTracking()
@@ -323,26 +323,13 @@ private final class QuickPrismPanel: NSPanel {
                                width: cardSize.width + shadowMargin * 2,
                                height: cardSize.height + shadowMargin * 2)
 
-        if !PrismStyle.reduceMotion {
-            var startFrame = fullFrame
-            startFrame.origin.y += 4
-            setFrame(startFrame, display: true)
-            alphaValue = 0
-            makeKeyAndOrderFront(nil)
-            NSAnimationContext.runAnimationGroup { ctx in
-                ctx.duration = 0.155
-                ctx.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 0.82, 0.25, 1.0)
-                animator().setFrame(fullFrame, display: true)
-                animator().alphaValue = 1
-            }
-        } else {
-            setFrame(fullFrame, display: true)
-            alphaValue = 0
-            makeKeyAndOrderFront(nil)
-            NSAnimationContext.runAnimationGroup { ctx in
-                ctx.duration = 0.10
-                animator().alphaValue = 1
-            }
+        // 选区回填或快速按键会改变面板高度，避免入场动画覆盖新布局。
+        setFrame(fullFrame, display: true)
+        alphaValue = 0
+        makeKeyAndOrderFront(nil)
+        NSAnimationContext.runAnimationGroup { ctx in
+            ctx.duration = PrismStyle.reduceMotion ? 0.10 : 0.155
+            animator().alphaValue = 1
         }
         DispatchQueue.main.async { [weak self] in
             self?.updateLightPath()
@@ -547,34 +534,34 @@ private final class QuickPrismPanel: NSPanel {
         let subtitleText: String
 
         if context.isLoading {
-            titleText = "正在读取访达选中项…"
+            titleText = L10n.text("正在读取访达选中项…")
             sizeText = nil
-            subtitleText = "可直接按键，读取完成后立即执行"
+            subtitleText = L10n.text("可直接按键，读取完成后立即执行")
         } else if context.timedOut {
-            titleText = "未能读取访达选中项"
+            titleText = L10n.text("未能读取访达选中项")
             sizeText = nil
-            subtitleText = "请检查访达自动化权限，按 R 重试"
+            subtitleText = L10n.text("请检查访达自动化权限，按 R 重试")
         } else if context.isBlank {
-            titleText = context.workingFolder?.lastPathComponent ?? "桌面"
+            titleText = context.workingFolder?.lastPathComponent ?? L10n.text("桌面")
             sizeText = nil
-            subtitleText = "在此处新建，或打开常用目录"
+            subtitleText = L10n.text("在此处新建，或打开常用目录")
         } else {
             let count = context.selection.count
             if context.selectedImages.count == count {
-                titleText = "已选 \(count) 张图片"
+                titleText = L10n.text("已选 %@ 张图片", count)
             } else if context.selectedPDFs.count == count {
-                titleText = "已选 \(count) 份 PDF"
+                titleText = L10n.text("已选 %@ 份 PDF", count)
             } else if context.selectedZips.count == count {
-                titleText = "已选 \(count) 个压缩包"
+                titleText = L10n.text("已选 %@ 个压缩包", count)
             } else {
-                titleText = "已选 \(count) 项"
+                titleText = L10n.text("已选 %@ 项", count)
             }
             if let bytes = context.totalBytes, bytes > 0 {
                 sizeText = "· \(ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file))"
             } else {
                 sizeText = nil
             }
-            subtitleText = context.workingFolder?.lastPathComponent ?? "访达"
+            subtitleText = context.workingFolder?.lastPathComponent ?? L10n.text("访达")
         }
 
         let titleLabel = NSTextField(labelWithString: titleText)
@@ -650,12 +637,12 @@ private final class QuickPrismPanel: NSPanel {
         row.widthAnchor.constraint(equalToConstant: width).isActive = true
         row.heightAnchor.constraint(equalToConstant: 24).isActive = true
 
-        let left = NSTextField(labelWithString: context.isBlank ? "打开目录 →" : "移动到 →")
+        let left = NSTextField(labelWithString: context.isBlank ? L10n.text("打开目录 →") : L10n.text("移动到 →"))
         left.font = .systemFont(ofSize: 12, weight: .semibold)
         left.textColor = PrismStyle.ink(dark: dark)
         left.translatesAutoresizingMaskIntoConstraints = false
 
-        let right = NSTextField(labelWithString: "1、2 最近使用 · 3–5 固定")
+        let right = NSTextField(labelWithString: L10n.text("1、2 最近使用 · 3–5 固定"))
         right.font = .systemFont(ofSize: 11)
         right.textColor = PrismStyle.dim(dark: dark)
         right.translatesAutoresizingMaskIntoConstraints = false
@@ -745,7 +732,7 @@ private final class QuickPrismPanel: NSPanel {
                     onTap: { [weak self] in self?.executeKey(key, shift: NSEvent.modifierFlags.contains(.shift)) }
                 )
                 cap.frame = NSRect(x: x, y: y, width: keyW, height: keyH)
-                cap.setAccessibilityLabel("\(key.rawValue)，\(title)" + (doubleTapNote.map { "，\($0)" } ?? "") + (reason.map { "，不可用：\($0)" } ?? ""))
+                cap.setAccessibilityLabel(L10n.text("%@，%@", key.rawValue, title) + (doubleTapNote.map { L10n.text("，%@", $0) } ?? "") + (reason.map { L10n.text("，不可用：%@", $0) } ?? ""))
                 grid.addSubview(cap)
                 keyButtons[key] = cap
             }
@@ -766,7 +753,7 @@ private final class QuickPrismPanel: NSPanel {
         wrap.addSubview(divider)
 
         let undoBtn = FooterUndoButton(
-            text: context.undoTitle.map { "撤销\($0)" } ?? "没有可撤销的操作",
+            text: context.undoTitle.map { L10n.text("撤销%@", $0) } ?? L10n.text("没有可撤销的操作"),
             enabled: context.undoTitle != nil,
             dark: dark
         ) { [weak self] in
@@ -872,21 +859,21 @@ private final class QuickPrismPanel: NSPanel {
 
     private func shortTitle(for key: QuickKey) -> String {
         switch key {
-        case .q: return "复制路径"
-        case .w: return "新建文件"
-        case .e: return context.config.primaryApp(category: "editor")?.name ?? "编辑器"
-        case .r: return "批量改名"
-        case .t: return context.config.primaryApp(category: "terminal")?.name ?? "终端"
-        case .a: return isAllZips ? "解压" : "压缩"
-        case .s: return "移动到…"
-        case .d: return "移到废纸篓"
-        case .f: return isPDFMode ? "合并 PDF" : "图片和 PDF"
-        case .g: return "常用目录"
-        case .z: return "撤销上一步"
-        case .x: return "剪切"
-        case .c: return "复制到…"
-        case .v: return "粘贴到此处"
-        case .b: return showHiddenCached ? "隐藏隐形项" : "显示隐藏文件"
+        case .q: return L10n.text("复制路径")
+        case .w: return L10n.text("新建文件")
+        case .e: return context.config.primaryApp(category: "editor")?.name ?? L10n.text("编辑器")
+        case .r: return L10n.text("批量改名")
+        case .t: return context.config.primaryApp(category: "terminal")?.name ?? L10n.text("终端")
+        case .a: return isAllZips ? L10n.text("解压") : L10n.text("压缩")
+        case .s: return L10n.text("移动到…")
+        case .d: return L10n.text("移到废纸篓")
+        case .f: return isPDFMode ? L10n.text("合并 PDF") : L10n.text("图片和 PDF")
+        case .g: return L10n.text("常用目录")
+        case .z: return L10n.text("撤销上一步")
+        case .x: return L10n.text("剪切")
+        case .c: return L10n.text("复制到…")
+        case .v: return L10n.text("粘贴到此处")
+        case .b: return showHiddenCached ? L10n.text("隐藏隐形项") : L10n.text("显示隐藏文件")
         }
     }
 
@@ -896,30 +883,30 @@ private final class QuickPrismPanel: NSPanel {
         switch key {
         case .q:
             let short: String = switch last.pathFormat {
-            case .shell: "终端"
-            case .tilde: "~简写"
+            case .shell: L10n.isChinese ? L10n.text("终端") : "Shell"
+            case .tilde: L10n.text("~简写")
             case .markdown: "MD"
-            case .absolute: "完整"
+            case .absolute: L10n.text("完整")
             }
-            return "连按→\(short)"
+            return L10n.text("连按→%@", short)
         case .f:
-            if isPDFMode { return "回车合并" }
+            if isPDFMode { return L10n.text("回车合并") }
             let short: String = switch last.imagePreset {
             case .jpg: "JPG"
             case .png: "PNG"
             case .heic: "HEIC"
-            case .compressStandard: "压缩"
-            case .compressSmall: "小图"
+            case .compressStandard: L10n.text("压缩")
+            case .compressSmall: L10n.text("小图")
             }
-            return "连按→\(short)"
+            return L10n.text("连按→%@", short)
         case .s:
-            if let f = preferredFolder(for: .s) { return "连按→\(abbreviate(f.name))" }
+            if let f = preferredFolder(for: .s) { return L10n.text("连按→%@", abbreviate(f.name)) }
             return nil
         case .c:
-            if let f = preferredFolder(for: .c) { return "连按→\(abbreviate(f.name))" }
+            if let f = preferredFolder(for: .c) { return L10n.text("连按→%@", abbreviate(f.name)) }
             return nil
         case .g:
-            if let f = preferredFolder(for: .g) { return "连按→\(abbreviate(f.name))" }
+            if let f = preferredFolder(for: .g) { return L10n.text("连按→%@", abbreviate(f.name)) }
             return nil
         default:
             return nil
@@ -927,8 +914,9 @@ private final class QuickPrismPanel: NSPanel {
     }
 
     private func abbreviate(_ name: String) -> String {
-        if name.count <= 4 { return name }
-        return String(name.prefix(3)) + "…"
+        let limit = L10n.isChinese ? 4 : 9
+        if name.count <= limit { return name }
+        return String(name.prefix(limit - 1)) + "…"
     }
 
     private func preferredFolder(for key: QuickKey) -> FolderItem? {
@@ -964,29 +952,29 @@ private final class QuickPrismPanel: NSPanel {
     private func unavailableReason(for key: QuickKey) -> String? {
         if context.isLoading { return nil }
         if context.timedOut {
-            return key == .r ? nil : "请检查访达自动化权限，按 R 重试"
+            return key == .r ? nil : L10n.text("请检查访达自动化权限，按 R 重试")
         }
         switch key {
         case .f:
-            if isAllPDFs && context.selection.count < 2 { return "至少选中 2 份 PDF 才能合并" }
-            if !isAllImages && !isPDFMode { return "先选中图片或 PDF" }
+            if isAllPDFs && context.selection.count < 2 { return L10n.text("至少选中 2 份 PDF 才能合并") }
+            if !isAllImages && !isPDFMode { return L10n.text("先选中图片或 PDF") }
         case .z:
-            if context.undoTitle == nil { return "没有可撤销的操作" }
+            if context.undoTitle == nil { return L10n.text("没有可撤销的操作") }
         case .v:
-            if context.cutPaths.isEmpty { return "先剪切要粘贴的文件" }
+            if context.cutPaths.isEmpty { return L10n.text("先剪切要粘贴的文件") }
             if let folder = context.workingFolder {
                 let movable = context.cutPaths.filter {
                     $0 != folder.path && !folder.path.hasPrefix($0 + "/") &&
                     ($0 as NSString).deletingLastPathComponent != folder.path
                 }
-                if movable.isEmpty { return "文件已在这里，换个文件夹粘贴" }
+                if movable.isEmpty { return L10n.text("文件已在这里，换个文件夹粘贴") }
             }
         case .e:
-            if context.config.primaryApp(category: "editor") == nil { return "没有可用的编辑器，可在设置里开启" }
+            if context.config.primaryApp(category: "editor") == nil { return L10n.text("没有可用的编辑器，可在设置里开启") }
         case .t:
-            if context.config.primaryApp(category: "terminal") == nil { return "没有可用的终端，可在设置里开启" }
+            if context.config.primaryApp(category: "terminal") == nil { return L10n.text("没有可用的终端，可在设置里开启") }
         case .r, .a, .s, .d, .x, .c:
-            if context.isBlank { return "先在访达里选中文件" }
+            if context.isBlank { return L10n.text("先在访达里选中文件") }
         case .q, .w, .g, .b:
             break
         }
@@ -999,24 +987,24 @@ private final class QuickPrismPanel: NSPanel {
         let last = context.config.lastChoices
         switch key {
         case .q:
-            return "连按 Q 两次复制\(last.pathFormat.title)"
+            return L10n.text("连按 Q 两次复制%@", last.pathFormat.title)
         case .f:
-            if isPDFMode { return "先排好顺序，再按回车合并" }
-            return "连按 F 两次\(last.imagePreset.shortLabel)"
+            if isPDFMode { return L10n.text("先排好顺序，再按回车合并") }
+            return L10n.text("连按 F 两次%@", last.imagePreset.shortLabel)
         case .s:
-            if let f = preferredFolder(for: .s) { return "连按 S 两次移到「\(f.name)」" }
+            if let f = preferredFolder(for: .s) { return L10n.text("连按 S 两次移到「%@」", f.name) }
         case .c:
-            if let f = preferredFolder(for: .c) { return "连按 C 两次复制到「\(f.name)」" }
+            if let f = preferredFolder(for: .c) { return L10n.text("连按 C 两次复制到「%@」", f.name) }
         case .g:
-            if let f = preferredFolder(for: .g) { return "连按 G 两次打开「\(f.name)」" }
+            if let f = preferredFolder(for: .g) { return L10n.text("连按 G 两次打开「%@」", f.name) }
         case .d:
-            return "⇧D 彻底删除…"
+            return L10n.text("⇧D 彻底删除…")
         case .v:
-            return "待粘贴 \(context.cutPaths.count) 项"
+            return L10n.text("待粘贴 %@ 项", context.cutPaths.count)
         default:
             break
         }
-        return "Esc 收起"
+        return L10n.text("Esc 收起")
     }
 
     // MARK: - 根面板执行逻辑
@@ -1084,7 +1072,7 @@ private final class QuickPrismPanel: NSPanel {
                 DispatchQueue.main.async {
                     switch result {
                     case .success(let msg): HUD.shared.show(Notice(kind: .success, title: msg))
-                    case .failure(let prob): HUD.shared.show(Notice(kind: .failure, title: "没能撤销", detail: prob.reason))
+                    case .failure(let prob): HUD.shared.show(Notice(kind: .failure, title: L10n.text("没能撤销"), detail: prob.reason))
                     }
                 }
             }
@@ -1118,7 +1106,7 @@ private final class QuickPrismPanel: NSPanel {
             return
         }
         if folder.isMissing {
-            indicateUnavailable(key: nil, reason: "「\(folder.name)」未连接，请接入磁盘后再试")
+            indicateUnavailable(key: nil, reason: L10n.text("「%@」未连接，请接入磁盘后再试", folder.name))
             return
         }
         if context.isBlank {
@@ -1174,7 +1162,7 @@ private final class QuickPrismPanel: NSPanel {
 
     private func prepareNewFileDefaults() {
         let enabled = enabledTemplateSuffixes()
-        let first = enabled.first ?? ("md", "新建Markdown")
+        let first = enabled.first ?? ("md", L10n.text("新建Markdown"))
         newFileSuffix = first.ext
         newFileBaseName = first.baseName
     }
@@ -1191,7 +1179,7 @@ private final class QuickPrismPanel: NSPanel {
             }
         }
         if result.isEmpty {
-            return [("md", "新建Markdown"), ("txt", "新建文本文档"), ("xlsx", "新建Excel表格"), ("py", "未命名")]
+            return [("md", L10n.text("新建Markdown")), ("txt", L10n.text("新建文本文档")), ("xlsx", L10n.text("新建Excel表格")), ("py", L10n.text("未命名"))]
         }
         return Array(result.prefix(6))
     }
@@ -1203,8 +1191,8 @@ private final class QuickPrismPanel: NSPanel {
         col.alignment = .leading
         col.spacing = 10
 
-        col.addArrangedSubview(buildSubHeader(title: "新建文件",
-                                              detail: context.workingFolder?.lastPathComponent ?? "当前文件夹",
+        col.addArrangedSubview(buildSubHeader(title: L10n.text("新建文件"),
+                                              detail: context.workingFolder?.lastPathComponent ?? L10n.text("当前文件夹"),
                                               iconID: "new", dark: dark, width: w))
 
         let card = NSView()
@@ -1217,7 +1205,7 @@ private final class QuickPrismPanel: NSPanel {
         card.translatesAutoresizingMaskIntoConstraints = false
         card.widthAnchor.constraint(equalToConstant: w).isActive = true
 
-        let label = NSTextField(labelWithString: "文件名")
+        let label = NSTextField(labelWithString: L10n.text("文件名"))
         label.font = .systemFont(ofSize: 12)
         label.textColor = PrismStyle.muted(dark: dark)
 
@@ -1313,7 +1301,7 @@ private final class QuickPrismPanel: NSPanel {
         hint.translatesAutoresizingMaskIntoConstraints = false
         newFileHintLabel = hint
 
-        let btn = PrismButton(title: "新建文件 ↩", style: .primary, target: self, action: #selector(createFileButtonTapped))
+        let btn = PrismButton(title: L10n.text("新建文件 ↩"), style: .primary, target: self, action: #selector(createFileButtonTapped))
         btn.isEnabled = info.isValid
         btn.updateAppearance()
         btn.translatesAutoresizingMaskIntoConstraints = false
@@ -1376,15 +1364,15 @@ private final class QuickPrismPanel: NSPanel {
     private func evaluateNewFileOutput(raw: String) -> (isValid: Bool, finalName: String, hint: String) {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty {
-            return (false, "", "输入文件名")
+            return (false, "", L10n.text("输入文件名"))
         }
         if trimmed == "." || trimmed == ".." || trimmed.contains("/") || trimmed.contains(":") {
-            return (false, "", "文件名不能包含 / 或 :")
+            return (false, "", L10n.text("文件名不能包含 / 或 :"))
         }
         let hasExt = !(trimmed as NSString).pathExtension.isEmpty
         let desired = hasExt ? trimmed : "\(trimmed).\(newFileSuffix)"
         let unique = uniqueFilename(desired, in: context.workingFolder)
-        let hint = unique != desired ? "已重名，将新建 \(unique)" : "将新建 \(unique)"
+        let hint = unique != desired ? L10n.text("已重名，将新建 %@", unique) : L10n.text("将新建 %@", unique)
         return (true, desired, hint)
     }
 
@@ -1427,15 +1415,15 @@ private final class QuickPrismPanel: NSPanel {
         col.alignment = .leading
         col.spacing = 10
 
-        let detail = context.isBlank ? "当前文件夹" : "已选 \(context.selection.count) 项"
-        col.addArrangedSubview(buildSubHeader(title: "复制路径", detail: detail, iconID: "path", dark: dark, width: w))
+        let detail = context.isBlank ? L10n.text("当前文件夹") : L10n.text("已选 %@ 项", context.selection.count)
+        col.addArrangedSubview(buildSubHeader(title: L10n.text("复制路径"), detail: detail, iconID: "path", dark: dark, width: w))
 
         let sample = context.selection.first ?? context.workingFolder ?? FileManager.default.homeDirectoryForCurrentUser
         let lastFmt = context.config.lastChoices.pathFormat
 
         let rows: [NSView] = PathCopyFormat.allCases.enumerated().map { idx, fmt in
             let preview = fmt.format(sample)
-            let badge = fmt == lastFmt ? "上次 Q" : nil
+            let badge = fmt == lastFmt ? L10n.text("上次 Q") : nil
             return ChoiceRowView(
                 number: idx + 1,
                 title: fmt.title,
@@ -1451,7 +1439,7 @@ private final class QuickPrismPanel: NSPanel {
             }
         }
         col.addArrangedSubview(wrapListStack(rows, width: w, dark: dark))
-        col.addArrangedSubview(buildSubFooter(left: "再按一次 Q，和上次一样", right: "↑↓ 选择 · ↩ 确定", dark: dark, width: w))
+        col.addArrangedSubview(buildSubFooter(left: L10n.text("再按一次 Q，和上次一样"), right: L10n.text("↑↓ 选择 · ↩ 确定"), dark: dark, width: w))
         return col
     }
 
@@ -1472,8 +1460,8 @@ private final class QuickPrismPanel: NSPanel {
         col.alignment = .leading
         col.spacing = 10
 
-        let title: String = key == .s ? "移动到" : key == .c ? "复制到" : "打开常用目录"
-        let detail = key == .g ? "选择要打开的文件夹" : "已选 \(context.selection.count) 项"
+        let title: String = key == .s ? L10n.text("移动到") : key == .c ? L10n.text("复制到") : L10n.text("打开常用目录")
+        let detail = key == .g ? L10n.text("选择要打开的文件夹") : L10n.text("已选 %@ 项", context.selection.count)
         col.addArrangedSubview(buildSubHeader(title: title, detail: detail, iconID: iconID(for: key), dark: dark, width: w))
 
         let folders = context.config.orderedFoldersForQuickAccess(includeMissing: true)
@@ -1482,11 +1470,11 @@ private final class QuickPrismPanel: NSPanel {
             : context.config.lastChoices.openFolderPath
 
         if folders.isEmpty {
-            col.addArrangedSubview(buildEmptyBox(title: "还没有常用目录", subtitle: "前往「设置 → 常用目录」添加文件夹", dark: dark, width: w))
+            col.addArrangedSubview(buildEmptyBox(title: L10n.text("还没有常用目录"), subtitle: L10n.text("前往「设置 → 常用目录」添加文件夹"), dark: dark, width: w))
         } else {
             let rows: [NSView] = folders.prefix(9).enumerated().map { idx, folder in
                 let isMissing = folder.isMissing
-                let trailing = isMissing ? "未连接" : (folder.path == lastPath ? "上次 \(key.rawValue)" : nil)
+                let trailing = isMissing ? L10n.text("未连接") : (folder.path == lastPath ? L10n.text("上次 %@", key.rawValue) : nil)
                 let shortPath = folder.path.replacingOccurrences(of: FileManager.default.homeDirectoryForCurrentUser.path, with: "~")
                 return ChoiceRowView(
                     number: idx + 1,
@@ -1505,7 +1493,7 @@ private final class QuickPrismPanel: NSPanel {
             col.addArrangedSubview(wrapListStack(rows, width: w, dark: dark))
         }
 
-        col.addArrangedSubview(buildSubFooter(left: "再按一次 \(key.rawValue)，和上次一样", right: "↑↓ 选择 · ↩ 确定", dark: dark, width: w))
+        col.addArrangedSubview(buildSubFooter(left: L10n.text("再按一次 %@，和上次一样", key.rawValue), right: L10n.text("↑↓ 选择 · ↩ 确定"), dark: dark, width: w))
         return col
     }
 
@@ -1564,8 +1552,8 @@ private final class QuickPrismPanel: NSPanel {
         for (preset, row) in imageRows {
             let estimate = fallbackImageEstimate(for: preset)
             let size = ByteCountFormatter.string(fromByteCount: estimate.totalBytes, countStyle: .file)
-            let prefix = preset == context.config.lastChoices.imagePreset ? "上次 F · " : ""
-            row.updateEstimate(detail: estimate.firstOut, trailing: "\(prefix)约 \(size)")
+            let prefix = preset == context.config.lastChoices.imagePreset ? L10n.text("上次 F · ") : ""
+            row.updateEstimate(detail: estimate.firstOut, trailing: L10n.text("%@约 %@", prefix, size))
         }
         let estimate = fallbackImageEstimate(for: selectedImagePreset)
         let before = ByteCountFormatter.string(fromByteCount: estimate.originalBytes, countStyle: .file)
@@ -1573,8 +1561,8 @@ private final class QuickPrismPanel: NSPanel {
         let difference = estimate.originalBytes - estimate.totalBytes
         let delta = ByteCountFormatter.string(fromByteCount: abs(difference), countStyle: .file)
         let dark = PrismStyle.isDark(glass.effectiveAppearance)
-        imageSizeLabel?.stringValue = "\(before) → 约 \(after)"
-        imageDeltaLabel?.stringValue = difference >= 0 ? "省下 \(delta)" : "增加 \(delta)"
+        imageSizeLabel?.stringValue = L10n.text("%@ → 约 %@", before, after)
+        imageDeltaLabel?.stringValue = difference >= 0 ? L10n.text("省下 %@", delta) : L10n.text("增加 %@", delta)
         imageDeltaLabel?.textColor = difference >= 0 ? PrismStyle.green(dark: dark) : PrismStyle.muted(dark: dark)
         imageNamesLabel?.stringValue = estimate.allNames
     }
@@ -1585,7 +1573,7 @@ private final class QuickPrismPanel: NSPanel {
             let total = real.reduce(0) { $0 + $1.estimatedBytes }
             if total > 0 {
                 let orig = real.reduce(0) { $0 + $1.originalBytes }
-                return (total, max(orig, origBytes), first.outputName, real.map(\.outputName).joined(separator: "、"))
+                return (total, max(orig, origBytes), first.outputName, real.map(\.outputName).joined(separator: L10n.text("、")))
             }
         }
         let ratio: Double = switch preset {
@@ -1601,7 +1589,7 @@ private final class QuickPrismPanel: NSPanel {
             if let ext = preset.targetExtension { return "\(base).\(ext)" }
             return url.lastPathComponent
         }
-        return (est, origBytes, names.first ?? "", names.joined(separator: "、"))
+        return (est, origBytes, names.first ?? "", names.joined(separator: L10n.text("、")))
     }
 
     private func buildImageProcessView(dark: Bool) -> NSView {
@@ -1612,8 +1600,8 @@ private final class QuickPrismPanel: NSPanel {
         col.spacing = 10
 
         col.addArrangedSubview(buildSubHeader(
-            title: "图片处理",
-            detail: "\(context.selectedImages.count) 张图片，保存在同一文件夹，保留原图",
+            title: L10n.text("图片处理"),
+            detail: L10n.text("%@ 张图片，保存在同一文件夹，保留原图", context.selectedImages.count),
             iconID: "photo",
             dark: dark,
             width: w
@@ -1622,13 +1610,13 @@ private final class QuickPrismPanel: NSPanel {
         let lastPreset = context.config.lastChoices.imagePreset
         let rows: [NSView] = ImageProcessPreset.allCases.enumerated().map { idx, preset in
             let est = fallbackImageEstimate(for: preset)
-            let estStr = est.totalBytes > 0 ? "约 \(ByteCountFormatter.string(fromByteCount: est.totalBytes, countStyle: .file))" : nil
-            let tag = [preset == lastPreset ? "上次 F" : nil, estStr].compactMap { $0 }.joined(separator: " · ")
+            let estStr = est.totalBytes > 0 ? L10n.text("约 %@", ByteCountFormatter.string(fromByteCount: est.totalBytes, countStyle: .file)) : nil
+            let tag = [preset == lastPreset ? L10n.text("上次 F") : nil, estStr].compactMap { $0 }.joined(separator: " · ")
             let row = ChoiceRowView(
                 number: idx + 1,
                 title: preset.title,
                 detail: est.firstOut,
-                trailingText: tag.isEmpty ? "估算中…" : tag,
+                trailingText: tag.isEmpty ? L10n.text("估算中…") : tag,
                 trailingWarn: false,
                 checked: preset == selectedImagePreset,
                 focused: idx == focusedListIndex,
@@ -1661,13 +1649,13 @@ private final class QuickPrismPanel: NSPanel {
         let afterStr = ByteCountFormatter.string(fromByteCount: currentEst.totalBytes, countStyle: .file)
         let saved = currentEst.originalBytes - currentEst.totalBytes
 
-        let sizeSummary = NSTextField(labelWithString: "\(beforeStr) → 约 \(afterStr)")
+        let sizeSummary = NSTextField(labelWithString: L10n.text("%@ → 约 %@", beforeStr, afterStr))
         sizeSummary.font = PrismStyle.roundedFont(size: 15.5, weight: .semibold)
         sizeSummary.textColor = PrismStyle.ink(dark: dark)
 
         let deltaLabel = NSTextField(labelWithString: saved >= 0
-            ? "省下 \(ByteCountFormatter.string(fromByteCount: saved, countStyle: .file))"
-            : "增加 \(ByteCountFormatter.string(fromByteCount: -saved, countStyle: .file))")
+            ? L10n.text("省下 %@", ByteCountFormatter.string(fromByteCount: saved, countStyle: .file))
+            : L10n.text("增加 %@", ByteCountFormatter.string(fromByteCount: -saved, countStyle: .file)))
         deltaLabel.font = .systemFont(ofSize: 12, weight: .medium)
         deltaLabel.textColor = saved >= 0 ? PrismStyle.green(dark: dark) : PrismStyle.muted(dark: dark)
         deltaLabel.setContentHuggingPriority(.required, for: .horizontal)
@@ -1687,7 +1675,7 @@ private final class QuickPrismPanel: NSPanel {
         sep.translatesAutoresizingMaskIntoConstraints = false
         sep.heightAnchor.constraint(equalToConstant: 1).isActive = true
 
-        let qLabel = NSTextField(labelWithString: "质量")
+        let qLabel = NSTextField(labelWithString: L10n.text("质量"))
         qLabel.font = .systemFont(ofSize: 12)
         qLabel.textColor = PrismStyle.muted(dark: dark)
 
@@ -1698,7 +1686,7 @@ private final class QuickPrismPanel: NSPanel {
         slider.translatesAutoresizingMaskIntoConstraints = false
         slider.widthAnchor.constraint(equalToConstant: 110).isActive = true
 
-        let qVal = NSTextField(labelWithString: selectedImagePreset.supportsQuality ? "\(Int((imageQuality * 100).rounded()))%" : "无损")
+        let qVal = NSTextField(labelWithString: selectedImagePreset.supportsQuality ? "\(Int((imageQuality * 100).rounded()))%" : L10n.text("无损"))
         qVal.font = PrismStyle.roundedFont(size: 12, weight: .medium)
         qVal.textColor = PrismStyle.muted(dark: dark)
         qVal.setContentHuggingPriority(.required, for: .horizontal)
@@ -1709,7 +1697,7 @@ private final class QuickPrismPanel: NSPanel {
         imageNamesLabel = namesLabel
 
         let runTitle = selectedImagePreset == .compressStandard || selectedImagePreset == .compressSmall
-            ? "压缩图片 ↩" : "\(selectedImagePreset.shortLabel) ↩"
+            ? L10n.text("压缩图片 ↩") : "\(selectedImagePreset.shortLabel) ↩"
         let runBtn = PrismButton(title: runTitle, style: .primary, target: self, action: #selector(runImageConvertTapped))
 
         let bottomRow = NSStackView(views: [qLabel, slider, qVal, NSView(), runBtn])
@@ -1736,8 +1724,8 @@ private final class QuickPrismPanel: NSPanel {
         col.addArrangedSubview(previewCard)
 
         col.addArrangedSubview(buildSubFooter(
-            left: "数字键 1–5 直接处理",
-            right: "F 沿用上次的 \(lastPreset.shortLabel)",
+            left: L10n.text("数字键 1–5 直接处理"),
+            right: L10n.text("F 沿用上次的 %@", lastPreset.shortLabel),
             dark: dark,
             width: w
         ))
@@ -1747,7 +1735,7 @@ private final class QuickPrismPanel: NSPanel {
     @objc private func qualitySliderChanged(_ sender: NSSlider) {
         imageQuality = max(0.30, min(1.0, sender.doubleValue / 100.0))
         imageQualityLabel?.stringValue = "\(Int((imageQuality * 100).rounded()))%"
-        imageSizeLabel?.stringValue = "正在更新估算…"
+        imageSizeLabel?.stringValue = L10n.text("正在更新估算…")
         imageDeltaLabel?.stringValue = ""
         refreshImageEstimates(debounce: true)
     }
@@ -1789,8 +1777,8 @@ private final class QuickPrismPanel: NSPanel {
         col.alignment = .leading
         col.spacing = 10
 
-        col.addArrangedSubview(buildSubHeader(title: "合并为一份 PDF",
-                                              detail: "按顺序合成 1 份，原文件保留",
+        col.addArrangedSubview(buildSubHeader(title: L10n.text("合并为一份 PDF"),
+                                              detail: L10n.text("按顺序合成 1 份，原文件保留"),
                                               iconID: "pdf", dark: dark, width: w))
 
         let rows: [NSView] = pdfItems.enumerated().map { idx, info in
@@ -1831,12 +1819,12 @@ private final class QuickPrismPanel: NSPanel {
         ])
         if rows.indices.contains(focusedListIndex) { focusedPDFRow = rows[focusedListIndex] }
         col.addArrangedSubview(scroll)
-        col.addArrangedSubview(buildSubFooter(left: "拖动或点箭头换序", right: "↑↓ 选择 · ⌥↑↓ 换序", dark: dark, width: w))
+        col.addArrangedSubview(buildSubFooter(left: L10n.text("拖动或点箭头换序"), right: L10n.text("↑↓ 选择 · ⌥↑↓ 换序"), dark: dark, width: w))
 
         let totalPages = pdfItems.reduce(0) { $0 + $1.pageCount }
         let hasLocked = pdfItems.contains(where: \.isLocked)
-        let firstStem = pdfItems.first.map { BatchRenamePlan.splitFileName(for: $0.url).base } ?? "合并"
-        let outName = uniqueFilename("\(firstStem)-合并.pdf", in: pdfItems.first?.url.deletingLastPathComponent())
+        let firstStem = pdfItems.first.map { BatchRenamePlan.splitFileName(for: $0.url).base } ?? L10n.text("合并")
+        let outName = uniqueFilename(L10n.text("%@-合并.pdf", firstStem), in: pdfItems.first?.url.deletingLastPathComponent())
 
         let card = NSView()
         card.wantsLayer = true
@@ -1849,8 +1837,8 @@ private final class QuickPrismPanel: NSPanel {
         card.widthAnchor.constraint(equalToConstant: w).isActive = true
 
         let meta = NSTextField(labelWithString: hasLocked
-            ? "含密码保护文件，请先在「预览」中解锁另存"
-            : (totalPages > 0 ? "合并后 · 共 \(totalPages) 页" : "合并后 · 共 \(pdfItems.count) 份 PDF"))
+            ? L10n.text("含密码保护文件，请先在「预览」中解锁另存")
+            : (totalPages > 0 ? L10n.text("合并后 · 共 %@ 页", totalPages) : L10n.text("合并后 · 共 %@ 份 PDF", pdfItems.count)))
         meta.font = .systemFont(ofSize: 12)
         meta.textColor = hasLocked ? PrismStyle.warn(dark: dark) : PrismStyle.muted(dark: dark)
 
@@ -1860,7 +1848,7 @@ private final class QuickPrismPanel: NSPanel {
         nameField.lineBreakMode = .byTruncatingMiddle
         nameField.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
-        let mergeBtn = PrismButton(title: "合并 PDF ↩", style: .primary, target: self, action: #selector(mergePDFsTapped))
+        let mergeBtn = PrismButton(title: L10n.text("合并 PDF ↩"), style: .primary, target: self, action: #selector(mergePDFsTapped))
         mergeBtn.isEnabled = pdfItems.count >= 2 && !hasLocked
         mergeBtn.updateAppearance()
         mergeBtn.setContentHuggingPriority(.required, for: .horizontal)
@@ -1936,7 +1924,7 @@ private final class QuickPrismPanel: NSPanel {
 
         for row in QuickKey.rows {
             for key in row {
-                let display = key == .a ? (isAllZips ? "解压到文件夹" : "压缩为 ZIP") : shortTitle(for: key)
+                let display = key == .a ? (isAllZips ? L10n.text("解压到文件夹") : L10n.text("压缩为 ZIP")) : shortTitle(for: key)
                 list.append(SearchEntry(
                     id: key.rawValue,
                     iconID: iconID(for: key),
@@ -1950,9 +1938,9 @@ private final class QuickPrismPanel: NSPanel {
         }
 
         // 额外小工具与高危动作
-        let blankReason = context.isBlank ? "先在访达里选中文件" : nil
+        let blankReason = context.isBlank ? L10n.text("先在访达里选中文件") : nil
         list.append(SearchEntry(
-            id: "name", iconID: "name", title: "复制文件名", shortcut: "↩",
+            id: "name", iconID: "name", title: L10n.text("复制文件名"), shortcut: "↩",
             keywords: "wjm fzwjm fuzhiwenjianming copy name 文件名 复制文件名",
             disabledReason: blankReason,
             run: { [weak self] in
@@ -1963,7 +1951,7 @@ private final class QuickPrismPanel: NSPanel {
             }
         ))
         list.append(SearchEntry(
-            id: "info", iconID: "info", title: "选中项信息", shortcut: "↩",
+            id: "info", iconID: "info", title: L10n.text("选中项信息"), shortcut: "↩",
             keywords: "xx xzx xuanzhongxiangxinxi info size 信息 大小",
             disabledReason: blankReason,
             run: { [weak self] in
@@ -1974,7 +1962,7 @@ private final class QuickPrismPanel: NSPanel {
             }
         ))
         list.append(SearchEntry(
-            id: "hide", iconID: "hide", title: "隐藏/取消隐藏选中项", shortcut: "↩",
+            id: "hide", iconID: "hide", title: L10n.text("隐藏/取消隐藏选中项"), shortcut: "↩",
             keywords: "ycxzx yincang hide 隐藏 取消隐藏",
             disabledReason: blankReason,
             run: { [weak self] in
@@ -1985,16 +1973,16 @@ private final class QuickPrismPanel: NSPanel {
             }
         ))
         list.append(SearchEntry(
-            id: "cancelcut", iconID: "cancelcut", title: "取消剪切", shortcut: "↩",
+            id: "cancelcut", iconID: "cancelcut", title: L10n.text("取消剪切"), shortcut: "↩",
             keywords: "qxjq quxiaojianqie cancel cut 取消剪切",
-            disabledReason: context.cutPaths.isEmpty ? "还没有剪切文件" : nil,
+            disabledReason: context.cutPaths.isEmpty ? L10n.text("还没有剪切文件") : nil,
             run: { [weak self] in
                 self?.onDismiss()
                 ActionServer.shared.perform(ActionInfo(kind: .cancelCut))
             }
         ))
         list.append(SearchEntry(
-            id: "copy", iconID: "copy", title: "复制文件", shortcut: "↩",
+            id: "copy", iconID: "copy", title: L10n.text("复制文件"), shortcut: "↩",
             keywords: "fzwj fuzhiwenjian duplicate copy file 复制文件",
             disabledReason: blankReason,
             run: { [weak self] in
@@ -2005,7 +1993,7 @@ private final class QuickPrismPanel: NSPanel {
             }
         ))
         list.append(SearchEntry(
-            id: "erase", iconID: "erase", title: "彻底删除…", shortcut: "⇧D",
+            id: "erase", iconID: "erase", title: L10n.text("彻底删除…"), shortcut: "⇧D",
             keywords: "cdsc sc chedishanchu erase delete permanently 彻底删除",
             disabledReason: blankReason,
             run: { [weak self] in self?.executeKey(.d, shift: true) }
@@ -2048,11 +2036,11 @@ private final class QuickPrismPanel: NSPanel {
         head.widthAnchor.constraint(equalToConstant: w).isActive = true
         head.heightAnchor.constraint(equalToConstant: 66).isActive = true
 
-        let icon = NSImageView(image: NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: "搜索") ?? NSImage())
+        let icon = NSImageView(image: NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: L10n.text("搜索")) ?? NSImage())
         icon.contentTintColor = PrismStyle.blue(dark: dark)
         icon.translatesAutoresizingMaskIntoConstraints = false
 
-        let queryText = searchQuery.isEmpty ? "搜索全部动作（支持拼音首字母，如 ys / gm / tp）" : searchQuery
+        let queryText = searchQuery.isEmpty ? L10n.text("搜索全部动作（支持拼音首字母，如 ys / gm / tp）") : searchQuery
         let queryLabel = NSTextField(labelWithString: queryText)
         queryLabel.font = .systemFont(ofSize: searchQuery.isEmpty ? 13.5 : 16, weight: searchQuery.isEmpty ? .regular : .medium)
         queryLabel.textColor = searchQuery.isEmpty ? PrismStyle.muted(dark: dark) : PrismStyle.ink(dark: dark)
@@ -2096,7 +2084,7 @@ private final class QuickPrismPanel: NSPanel {
         if focusedListIndex >= matches.count { focusedListIndex = max(0, matches.count - 1) }
 
         if matches.isEmpty {
-            col.addArrangedSubview(buildEmptyBox(title: "没有匹配的动作", subtitle: "按退格键重输，或按 Esc 返回", dark: dark, width: w))
+            col.addArrangedSubview(buildEmptyBox(title: L10n.text("没有匹配的动作"), subtitle: L10n.text("按退格键重输，或按 Esc 返回"), dark: dark, width: w))
         } else {
             let visible = Array(matches.prefix(8))
             let rows: [NSView] = visible.enumerated().map { idx, item in
@@ -2114,7 +2102,7 @@ private final class QuickPrismPanel: NSPanel {
             col.addArrangedSubview(wrapListStack(rows, width: w, dark: dark))
         }
 
-        col.addArrangedSubview(buildSubFooter(left: "↑↓ 选择 · ↩ 执行", right: "\(matches.count) 个动作", dark: dark, width: w))
+        col.addArrangedSubview(buildSubFooter(left: L10n.text("↑↓ 选择 · ↩ 执行"), right: L10n.text("%@ 个动作", matches.count), dark: dark, width: w))
         return col
     }
 
@@ -2798,11 +2786,11 @@ private final class SearchPillButton: NSView {
         icon.widthAnchor.constraint(equalToConstant: 13).isActive = true
         icon.heightAnchor.constraint(equalToConstant: 13).isActive = true
 
-        let label = NSTextField(labelWithString: "搜索")
+        let label = NSTextField(labelWithString: L10n.text("搜索"))
         label.font = .systemFont(ofSize: 12)
         label.textColor = PrismStyle.ink(dark: dark)
 
-        let kbd = makeKeycapView("空格", dark: dark)
+        let kbd = makeKeycapView(L10n.text("空格"), dark: dark)
 
         let row = NSStackView(views: [icon, label, kbd])
         row.orientation = .horizontal
@@ -2819,7 +2807,7 @@ private final class SearchPillButton: NSView {
 
         setAccessibilityElement(true)
         setAccessibilityRole(.button)
-        setAccessibilityLabel("搜索全部动作，快捷键空格")
+        setAccessibilityLabel(L10n.text("搜索全部动作，快捷键空格"))
     }
 
     @available(*, unavailable)
@@ -2898,7 +2886,7 @@ private final class FolderSlotView: NSView {
             topRow.addArrangedSubview(bang)
         }
 
-        let name = NSTextField(labelWithString: slot.folder?.name ?? "未固定")
+        let name = NSTextField(labelWithString: slot.folder?.name ?? L10n.text("未固定"))
         name.font = .systemFont(ofSize: 11.5, weight: .medium)
         name.textColor = (isEmpty || isMissing) ? PrismStyle.off(dark: dark) : PrismStyle.ink(dark: dark)
         name.lineBreakMode = .byTruncatingMiddle
@@ -2916,10 +2904,10 @@ private final class FolderSlotView: NSView {
             stack.centerYAnchor.constraint(equalTo: centerYAnchor),
         ])
 
-        toolTip = slot.folder?.path ?? "在「设置 → 常用目录」中固定目录"
+        toolTip = slot.folder?.path ?? L10n.text("在「设置 → 常用目录」中固定目录")
         setAccessibilityElement(true)
         setAccessibilityRole(.button)
-        setAccessibilityLabel("数字键 \(slot.number)，\(slot.folder?.name ?? "未固定")\(isMissing ? "，未连接" : "")")
+        setAccessibilityLabel(L10n.text("数字键 %@，%@%@", slot.number, slot.folder?.name ?? L10n.text("未固定"), isMissing ? L10n.text("，未连接") : ""))
     }
 
     @available(*, unavailable)
@@ -3285,7 +3273,7 @@ private final class BackCircleButton: NSView {
         layer?.borderColor = PrismStyle.line(dark: dark).cgColor
         layer?.borderWidth = 1
 
-        let iv = NSImageView(image: NSImage(systemSymbolName: "chevron.left", accessibilityDescription: "返回") ?? NSImage())
+        let iv = NSImageView(image: NSImage(systemSymbolName: "chevron.left", accessibilityDescription: L10n.text("返回")) ?? NSImage())
         iv.contentTintColor = PrismStyle.ink(dark: dark)
         iv.translatesAutoresizingMaskIntoConstraints = false
         addSubview(iv)
@@ -3295,7 +3283,7 @@ private final class BackCircleButton: NSView {
         ])
         setAccessibilityElement(true)
         setAccessibilityRole(.button)
-        setAccessibilityLabel("返回主面板")
+        setAccessibilityLabel(L10n.text("返回主面板"))
     }
 
     @available(*, unavailable)
@@ -3424,7 +3412,7 @@ private final class ChoiceRowView: NSView {
             views.append(tr)
         }
         if checked {
-            let chk = NSImageView(image: NSImage(systemSymbolName: "checkmark", accessibilityDescription: "已选") ?? NSImage())
+            let chk = NSImageView(image: NSImage(systemSymbolName: "checkmark", accessibilityDescription: L10n.text("已选")) ?? NSImage())
             chk.contentTintColor = PrismStyle.blue(dark: dark)
             chk.setContentHuggingPriority(.required, for: .horizontal)
             views.append(chk)
@@ -3445,7 +3433,7 @@ private final class ChoiceRowView: NSView {
         ])
         setAccessibilityElement(true)
         setAccessibilityRole(.button)
-        setAccessibilityLabel("\(number)，\(title)，\(detail)")
+        setAccessibilityLabel(L10n.text("%@，%@，%@", number, title, detail))
     }
 
     @available(*, unavailable)
@@ -3569,7 +3557,7 @@ private final class PDFOrderRowView: NSView {
             layer?.borderWidth = 1
         }
 
-        let grip = NSImageView(image: NSImage(systemSymbolName: "line.3.horizontal", accessibilityDescription: "拖动排序") ?? NSImage())
+        let grip = NSImageView(image: NSImage(systemSymbolName: "line.3.horizontal", accessibilityDescription: L10n.text("拖动排序")) ?? NSImage())
         grip.contentTintColor = PrismStyle.dim(dark: dark)
         let kbd = makeKeycapView("\(index + 1)", dark: dark)
         let icon = NSImageView(image: NSWorkspace.shared.icon(forFile: info.url.path))
@@ -3585,9 +3573,9 @@ private final class PDFOrderRowView: NSView {
         let sizeStr = ByteCountFormatter.string(fromByteCount: info.fileSize, countStyle: .file)
         let metaText: String
         if info.isLocked {
-            metaText = "有密码保护 · \(sizeStr)"
+            metaText = L10n.text("有密码保护 · %@", sizeStr)
         } else if info.pageCount > 0 {
-            metaText = "\(info.pageCount) 页 · \(sizeStr)"
+            metaText = L10n.text("%@ 页 · %@", info.pageCount, sizeStr)
         } else {
             metaText = sizeStr
         }
@@ -3601,13 +3589,13 @@ private final class PDFOrderRowView: NSView {
         textCol.spacing = 2
         textCol.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
-        let upBtn = NSButton(image: NSImage(systemSymbolName: "chevron.up", accessibilityDescription: "上移") ?? NSImage(),
+        let upBtn = NSButton(image: NSImage(systemSymbolName: "chevron.up", accessibilityDescription: L10n.text("上移")) ?? NSImage(),
                              target: self, action: #selector(movePDFUp))
         upBtn.isBordered = false
         upBtn.isEnabled = index > 0
         upBtn.contentTintColor = index > 0 ? PrismStyle.ink(dark: dark) : PrismStyle.off(dark: dark).withAlphaComponent(0.35)
 
-        let downBtn = NSButton(image: NSImage(systemSymbolName: "chevron.down", accessibilityDescription: "下移") ?? NSImage(),
+        let downBtn = NSButton(image: NSImage(systemSymbolName: "chevron.down", accessibilityDescription: L10n.text("下移")) ?? NSImage(),
                                target: self, action: #selector(movePDFDown))
         downBtn.isBordered = false
         downBtn.isEnabled = index < total - 1
@@ -3629,7 +3617,7 @@ private final class PDFOrderRowView: NSView {
 
         setAccessibilityElement(true)
         setAccessibilityRole(.row)
-        setAccessibilityLabel("第 \(index + 1) 份，\(info.url.lastPathComponent)，\(metaText)")
+        setAccessibilityLabel(L10n.text("第 %@ 份，%@，%@", index + 1, info.url.lastPathComponent, metaText))
     }
 
     @available(*, unavailable)

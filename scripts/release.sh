@@ -18,7 +18,7 @@ for arg in "$@"; do
 done
 [[ -n "$VERSION" ]] || VERSION=$(sed -nE 's/^ *MARKETING_VERSION: *"?([0-9][0-9.]*)"?.*/\1/p' project.yml | head -1)
 if ! [[ "$VERSION" =~ '^[0-9]+\.[0-9]+\.[0-9]+$' ]]; then
-  echo "版本号需要三个数字段，例如 3.0.1" >&2
+  echo "版本号需要三个数字段，例如 3.1.0" >&2
   exit 2
 fi
 
@@ -144,6 +144,6 @@ shasum -a 256 "$DMG" | sed 's|  dist/|  |' > "$WORK/checksum"
 mv -f "$WORK/checksum" "$DMG.sha256"
 (( LAYOUT_OK )) || echo "注意：试了 $attempt 次，DMG 的背景和图标位置都没有设上。安装包本身可以正常使用" >&2
 
-echo "已打包本地测试版 $VERSION（build $BUILD_NUM），尚未经 Apple 公证。"
+echo "已打包 $VERSION（build $BUILD_NUM），使用本地签名，尚未经 Apple 公证。"
 echo "$DMG"
 cat "$DMG.sha256"

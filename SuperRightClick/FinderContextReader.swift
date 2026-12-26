@@ -51,7 +51,7 @@ final class FinderContextReader {
         let compiled = NSAppleScript(source: Self.source)
         var error: NSDictionary?
         if compiled?.compileAndReturnError(&error) == false {
-            AppLog.write("访达上下文脚本编译失败（\(error?[NSAppleScript.errorNumber] as? Int ?? 0)）")
+            AppLog.write(L10n.text("访达上下文脚本编译失败（%@）", error?[NSAppleScript.errorNumber] as? Int ?? 0))
             return nil
         }
         return compiled
@@ -89,7 +89,7 @@ final class FinderContextReader {
         var error: NSDictionary?
         let result = current.executeAndReturnError(&error)
         if let error {
-            AppLog.write("读取访达上下文失败（\(error[NSAppleScript.errorNumber] as? Int ?? 0)）")
+            AppLog.write(L10n.text("读取访达上下文失败（%@）", error[NSAppleScript.errorNumber] as? Int ?? 0))
             return nil
         }
         return result.stringValue

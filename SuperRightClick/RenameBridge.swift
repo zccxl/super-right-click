@@ -13,16 +13,16 @@ enum RenameBridge {
         if let error = select(url) {
             // -1743：用户没有允许控制访达，再试也没用
             guard error != -1743 else {
-                return done(.stopped("要新建后直接改名，请允许超右控制访达（系统设置 → 隐私与安全性 → 自动化）"))
+                return done(.stopped(L10n.text("要新建后直接改名，请允许超右控制访达（系统设置 → 隐私与安全性 → 自动化）")))
             }
             // 文件刚写好时访达可能还没看到它，等一下再试
-            guard attempt < 5 else { return done(.stopped("访达没有响应，没能直接进入改名")) }
+            guard attempt < 5 else { return done(.stopped(L10n.text("访达没有响应，没能直接进入改名"))) }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { begin(url, attempt: attempt + 1, done: done) }
             return
         }
         guard AccessibilityPermission.isTrusted else {
             AccessibilityPermission.promptIfNeeded()
-            return done(.stopped("要新建后直接改名，请在「辅助功能」里允许超右"))
+            return done(.stopped(L10n.text("要新建后直接改名，请在「辅助功能」里允许超右")))
         }
         // 等访达把文件选中、显示出来
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { pressReturn(attempt: 0, done: done) }
@@ -32,7 +32,7 @@ enum RenameBridge {
         let returnKey: CGKeyCode = 36
         if FinderBridge.press(returnKey) { return done(.renaming) }
         // 访达还没到前台；一直没来说明用户已经在忙别的，就不打扰了
-        guard attempt < 10 else { return done(.stopped("访达不在前台，没有进入改名")) }
+        guard attempt < 10 else { return done(.stopped(L10n.text("访达不在前台，没有进入改名"))) }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { pressReturn(attempt: attempt + 1, done: done) }
     }
 
@@ -52,7 +52,7 @@ enum RenameBridge {
             """)?.executeAndReturnError(&error)
         guard let error else { return nil }
         let number = error[NSAppleScript.errorNumber] as? Int ?? 0
-        AppLog.write("在访达里选中文件失败（\(number)）")
+        AppLog.write(L10n.text("在访达里选中文件失败（%@）", number))
         return number
     }
 }

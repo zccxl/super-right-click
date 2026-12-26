@@ -30,8 +30,8 @@ final class StatusBarController: NSObject {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         item.button?.image = idleIcon
         item.button?.imagePosition = .imageOnly
-        item.button?.toolTip = "超右 · 棱光"
-        item.button?.setAccessibilityLabel("超右")
+        item.button?.toolTip = L10n.text("超右 · 棱光")
+        item.button?.setAccessibilityLabel(L10n.text("超右"))
         item.button?.target = self
         item.button?.action = #selector(togglePopover)
         statusItem = item
@@ -51,7 +51,7 @@ final class StatusBarController: NSObject {
             lastBusyState = isBusy
             statusItem?.button?.image = isBusy ? busyIcon : idleIcon
         }
-        statusItem?.button?.toolTip = isBusy ? "超右 · 正在处理任务" : "超右 · 棱光"
+        statusItem?.button?.toolTip = isBusy ? L10n.text("超右 · 正在处理任务") : L10n.text("超右 · 棱光")
     }
 
     func remove() {
@@ -82,7 +82,7 @@ final class StatusBarController: NSObject {
                         case .success(let msg):
                             HUD.shared.show(Notice(kind: .success, title: msg))
                         case .failure(let problem):
-                            HUD.shared.show(Notice(kind: .failure, title: "没能撤销", detail: problem.reason))
+                            HUD.shared.show(Notice(kind: .failure, title: L10n.text("没能撤销"), detail: problem.reason))
                         }
                     }
                 }
@@ -282,7 +282,7 @@ private final class StatusPopoverPanel: NSPanel {
         ])
 
         setAccessibilityRole(.popover)
-        setAccessibilityLabel("超右菜单栏弹层")
+        setAccessibilityLabel(L10n.text("超右菜单栏弹层"))
         reloadState()
     }
 
@@ -341,7 +341,7 @@ private final class StatusPopoverPanel: NSPanel {
         let canUndo = (undoTitle?.isEmpty == false) && !isBusy
         let undoRow = StatusActionRow(
             icon: MenuIconFactory.prismIcon("undo", size: 16, dimmed: !canUndo, isDark: dark),
-            title: undoTitle.map { "撤销：\($0)" } ?? "没有可撤销的操作",
+            title: undoTitle.map { L10n.text("撤销：%@", $0) } ?? L10n.text("没有可撤销的操作"),
             trailing: nil,
             enabled: canUndo,
             onActivate: { [onUndo] in if let undo { onUndo(undo.id) } }
@@ -359,7 +359,7 @@ private final class StatusPopoverPanel: NSPanel {
         // 4. 打开快捷面板
         let summonRow = StatusActionRow(
             icon: nil,
-            title: "打开快捷面板",
+            title: L10n.text("打开快捷面板"),
             trailing: config.quickPanelEnabled ? config.quickPanelHotKey.displayString : nil,
             enabled: !isBusy,
             onActivate: onOpenQuickPanel
@@ -369,7 +369,7 @@ private final class StatusPopoverPanel: NSPanel {
         // 5. 设置…
         let settingsRow = StatusActionRow(
             icon: nil,
-            title: "设置…",
+            title: L10n.text("设置…"),
             trailing: "⌘,",
             enabled: !isBusy,
             onActivate: onOpenSettings
@@ -381,7 +381,7 @@ private final class StatusPopoverPanel: NSPanel {
         // 6. 退出超右
         let quitRow = StatusActionRow(
             icon: nil,
-            title: "退出超右",
+            title: L10n.text("退出超右"),
             trailing: "⌘Q",
             enabled: true,
             onActivate: onQuit
@@ -503,7 +503,7 @@ private final class RunningJobCard: NSView {
         title.textColor = PrismStyle.ink(dark: dark)
         title.lineBreakMode = .byTruncatingMiddle
 
-        let pctText = job.progress.map { "\(Int(($0 * 100).rounded()))%" } ?? "处理中"
+        let pctText = job.progress.map { "\(Int(($0 * 100).rounded()))%" } ?? L10n.text("处理中")
         let pct = NSTextField(labelWithString: pctText)
         pct.font = PrismStyle.roundedFont(size: 11.5, weight: .medium)
         pct.textColor = PrismStyle.muted(dark: dark)
@@ -561,17 +561,17 @@ private final class StatusCutRow: NSView {
         iconView.widthAnchor.constraint(equalToConstant: 16).isActive = true
         iconView.heightAnchor.constraint(equalToConstant: 16).isActive = true
 
-        let label = NSTextField(labelWithString: count > 0 ? "已剪切 \(count) 项" : "没有剪切项")
+        let label = NSTextField(labelWithString: count > 0 ? L10n.text("已剪切 %@ 项", count) : L10n.text("没有剪切项"))
         label.font = .systemFont(ofSize: 13)
         label.textColor = count > 0 ? PrismStyle.ink(dark: dark) : PrismStyle.muted(dark: dark)
         label.lineBreakMode = .byTruncatingTail
 
         var views: [NSView] = [iconView, label]
         if count > 0 {
-            let cancelBtn = NSButton(title: "取消剪切", target: self, action: #selector(tapped))
+            let cancelBtn = NSButton(title: L10n.text("取消剪切"), target: self, action: #selector(tapped))
             cancelBtn.isBordered = false
             cancelBtn.font = .systemFont(ofSize: 12.5, weight: .medium)
-            cancelBtn.attributedTitle = NSAttributedString(string: "取消剪切", attributes: [
+            cancelBtn.attributedTitle = NSAttributedString(string: L10n.text("取消剪切"), attributes: [
                 .foregroundColor: PrismStyle.blue(dark: dark),
                 .font: NSFont.systemFont(ofSize: 12.5, weight: .medium),
             ])

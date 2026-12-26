@@ -10,11 +10,11 @@ struct MenuPane: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                PrismPageHeader(title: "菜单项")
+                PrismPageHeader(title: L10n.text("菜单项"))
 
-                Picker("预览哪一种右键菜单", selection: $scene) {
-                    Text("右键文件时").tag(MenuScene.items)
-                    Text("右键空白处时").tag(MenuScene.background)
+                Picker(L10n.text("预览哪一种右键菜单"), selection: $scene) {
+                    Text(L10n.text("右键文件时")).tag(MenuScene.items)
+                    Text(L10n.text("右键空白处时")).tag(MenuScene.background)
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
@@ -24,10 +24,10 @@ struct MenuPane: View {
                     MenuStage(model: model, scene: scene)
                         .frame(minWidth: 270, maxWidth: 345)
                         .accessibilityElement(children: .contain)
-                        .accessibilityLabel("右键菜单预览")
+                        .accessibilityLabel(L10n.text("右键菜单预览"))
                     HiddenModules(model: model, scene: scene, open: open)
                         .accessibilityElement(children: .contain)
-                        .accessibilityLabel("没放进菜单的")
+                        .accessibilityLabel(L10n.text("没放进菜单的"))
                 }
             }
             .padding(20)
@@ -49,7 +49,9 @@ struct MenuPreview {
 
     init(_ config: AppConfig, _ scene: MenuScene) {
         let context = MenuContext.sample(scene, config)
-        let modules = config.moduleOrder.filter { MenuCatalog.appears($0, in: scene) }
+        let modules = config.moduleOrder.filter {
+            MenuCatalog.appears($0, in: scene) && ($0 != "newFile" || context.newFileFolder != nil)
+        }
         let shown = modules.filter { config.modules[$0] }
             .map { Block(id: $0, entries: MenuCatalog.entries(for: $0, in: context)) }
         blocks = shown.filter { !$0.entries.isEmpty }
@@ -61,8 +63,8 @@ struct MenuPreview {
 extension MenuContext {
     /// v3 预览样本：选中图片、PDF 与压缩包，并带有可撤销条目，完整呈现批量改名 / 图片和 PDF / 撤销上一步
     static func sample(_ scene: MenuScene, _ config: AppConfig) -> MenuContext {
-        let folder = URL(fileURLWithPath: "/例子/年末交付包", isDirectory: true)
-        let sampleUndo = "移动 2 项到「归档·2026项目」"
+        let folder = URL(fileURLWithPath: L10n.text("/例子/年末交付包"), isDirectory: true)
+        let sampleUndo = L10n.text("移动 2 项到「归档·2026项目」")
         switch scene {
         case .items:
             return MenuContext(
@@ -72,15 +74,15 @@ extension MenuContext {
                 folder: folder,
                 selection: [
                     folder.appendingPathComponent("IMG_4081.HEIC"),
-                    folder.appendingPathComponent("01-报价单_终版.pdf"),
-                    folder.appendingPathComponent("02-合同附件(已签章).pdf"),
+                    folder.appendingPathComponent(L10n.text("01-报价单_终版.pdf")),
+                    folder.appendingPathComponent(L10n.text("02-合同附件(已签章).pdf")),
                 ]
             )
         case .background:
             return MenuContext(
                 scene: scene,
                 config: config,
-                cutPaths: ["/别处/客户反馈汇总(GBK).zip"],
+                cutPaths: [L10n.text("/别处/客户反馈汇总(GBK).zip")],
                 undoTitle: sampleUndo,
                 folder: folder
             )
@@ -100,8 +102,8 @@ private struct MenuStage: View {
         VStack(alignment: .leading, spacing: 10) {
             ZStack(alignment: .topLeading) {
                 VStack(spacing: 2) {
-                    fileRow("年末交付包", icon: NSWorkspace.shared.icon(for: .folder), isSelected: false)
-                    fileRow("IMG_4081.HEIC 等 3 项",
+                    fileRow(L10n.text("年末交付包"), icon: NSWorkspace.shared.icon(for: .folder), isSelected: false)
+                    fileRow(L10n.text("IMG_4081.HEIC 等 3 项"),
                             icon: NSWorkspace.shared.icon(for: UTType(filenameExtension: "heic") ?? .image),
                             isSelected: scene == .items)
                 }
@@ -122,7 +124,7 @@ private struct MenuStage: View {
             .background(PrismUI.shadeBg, in: shape)
             .overlay { shape.strokeBorder(PrismUI.line, lineWidth: 1) }
 
-            Text("拖动可以换位置，点一下从菜单里拿掉。")
+            Text(L10n.text("拖动可以换位置，点一下从菜单里拿掉。"))
                 .font(.system(size: 11.5))
                 .foregroundStyle(PrismUI.muted)
         }
@@ -158,7 +160,7 @@ private struct MenuCard: View {
         let blocks = MenuPreview(model.config, scene).blocks
         Group {
             if blocks.isEmpty {
-                Text("超右的功能都被拿掉了")
+                Text(L10n.text("超右的功能都被拿掉了"))
                     .font(.system(size: 12))
                     .foregroundStyle(PrismUI.muted)
                     .frame(maxWidth: .infinity, minHeight: MenuRow.height * 2)
@@ -206,19 +208,19 @@ private struct MenuCard: View {
         }
         .onTapGesture { hide(block.id) }
         .contextMenu {
-            Button("上移") { move(block.id, to: index - 1, order) }.disabled(index == 0)
-            Button("下移") { move(block.id, to: index + 1, order) }.disabled(index == blocks.count - 1)
+            Button(L10n.text("上移")) { move(block.id, to: index - 1, order) }.disabled(index == 0)
+            Button(L10n.text("下移")) { move(block.id, to: index + 1, order) }.disabled(index == blocks.count - 1)
             Divider()
-            Button("从菜单里拿掉") { hide(block.id) }
+            Button(L10n.text("从菜单里拿掉")) { hide(block.id) }
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(block.entries.map(\.title).joined(separator: "、"))
-        .accessibilityValue("第 \(index + 1) 项，共 \(blocks.count) 项")
+        .accessibilityLabel(block.entries.map(\.title).joined(separator: L10n.text("、")))
+        .accessibilityValue(L10n.text("第 %@ 项，共 %@ 项", index + 1, blocks.count))
         .accessibilityAddTraits(.isButton)
-        .accessibilityHint("从菜单里拿掉")
+        .accessibilityHint(L10n.text("从菜单里拿掉"))
         .accessibilityAction { hide(block.id) }
-        .accessibilityAction(named: "上移") { move(block.id, to: index - 1, order) }
-        .accessibilityAction(named: "下移") { move(block.id, to: index + 1, order) }
+        .accessibilityAction(named: L10n.text("上移")) { move(block.id, to: index - 1, order) }
+        .accessibilityAction(named: L10n.text("下移")) { move(block.id, to: index + 1, order) }
     }
 
     private func move(_ id: String, to index: Int, _ order: [String]) {
@@ -248,7 +250,7 @@ private struct MenuRow: View {
                 .lineLimit(1)
             Spacer(minLength: 8)
             if showsHide {
-                Text("隐藏").font(.system(size: 11.5))
+                Text(L10n.text("隐藏")).font(.system(size: 11.5))
             } else if !entry.submenu.isEmpty {
                 Image(systemName: "chevron.right")
                     .font(.system(size: 10, weight: .semibold))
@@ -272,13 +274,13 @@ private struct HiddenModules: View {
         let preview = MenuPreview(model.config, scene)
         let missingFolders = model.config.folders.filter { $0.isEnabled && $0.isMissing }
         VStack(alignment: .leading, spacing: 10) {
-            Text("没放进菜单的")
+            Text(L10n.text("没放进菜单的"))
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(PrismUI.ink)
 
             VStack(spacing: 0) {
                 if preview.hidden.isEmpty, preview.empty.isEmpty {
-                    Text("已全部放入菜单")
+                    Text(L10n.text("已全部放入菜单"))
                         .font(.system(size: 12))
                         .foregroundStyle(PrismUI.muted)
                         .frame(maxWidth: .infinity, minHeight: 40)
@@ -305,7 +307,7 @@ private struct HiddenModules: View {
                     HStack(spacing: 6) {
                         Image(systemName: "exclamationmark.circle.fill")
                             .foregroundStyle(PrismUI.warn)
-                        Text("\(folder.name)未连接")
+                        Text(L10n.text("%@未连接", folder.name))
                             .font(.system(size: 12, weight: .semibold))
                             .foregroundStyle(PrismUI.warn)
                     }
@@ -313,7 +315,7 @@ private struct HiddenModules: View {
                         .font(.system(size: 11))
                         .foregroundStyle(PrismUI.muted)
                         .lineLimit(2)
-                    Button("前往重新选择…") { open(.folders) }
+                    Button(L10n.text("前往重新选择…")) { open(.folders) }
                         .buttonStyle(.link)
                         .font(.system(size: 12, weight: .medium))
                 }
@@ -327,9 +329,9 @@ private struct HiddenModules: View {
             }
 
             VStack(alignment: .leading, spacing: 5) {
-                Text("两种右键菜单共用开关和顺序。")
+                Text(L10n.text("两种右键菜单共用开关和顺序。"))
                 if scene == .background {
-                    Text("「粘贴到此处」和「取消剪切」只在剪切过文件后出现。")
+                    Text(L10n.text("「粘贴到此处」和「取消剪切」只在剪切过文件后出现。"))
                 }
             }
             .font(.system(size: 11.5))
@@ -364,8 +366,8 @@ private struct HiddenRow: View {
         }
         .buttonStyle(.plain)
         .onHover { isHovered = $0 }
-        .help("放回菜单")
-        .accessibilityHint("放回菜单")
+        .help(L10n.text("放回菜单"))
+        .accessibilityHint(L10n.text("放回菜单"))
     }
 }
 
@@ -375,10 +377,10 @@ private struct EmptyRow: View {
 
     private var cause: (text: String, button: String, pane: Pane) {
         switch module {
-        case "newFile": return ("还没有开启任何文件类型", "去开启", .templates)
-        case "openTerminal": return ("没有可用的终端", "去开启", .openin)
-        case "openEditor": return ("没有可用的编辑器", "去开启", .openin)
-        default: return ("还没有可用的文件夹", "去添加", .folders)
+        case "newFile": return (L10n.text("还没有开启任何文件类型"), L10n.text("去开启"), .templates)
+        case "openTerminal": return (L10n.text("没有可用的终端"), L10n.text("去开启"), .openin)
+        case "openEditor": return (L10n.text("没有可用的编辑器"), L10n.text("去开启"), .openin)
+        default: return (L10n.text("还没有可用的文件夹"), L10n.text("去添加"), .folders)
         }
     }
 

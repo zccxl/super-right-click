@@ -9,12 +9,13 @@ struct Problem: Error, Equatable {
     var isPrivacyBlock = false
     /// 原来的东西已经没了，重试没有意义
     var isGone = false
+    var isWriteDenied = false
 
-    static let gone = Problem(reason: "原文件已经不在了", isGone: true)
-    static let noPermission = Problem(reason: "没有权限")
+    static let gone = Problem(reason: L10n.text("原文件已经不在了"), isGone: true)
+    static let noPermission = Problem(reason: L10n.text("没有权限"), isWriteDenied: true)
 
     static func cannotWrite(_ folder: URL) -> Problem {
-        Problem(reason: "「\(folder.lastPathComponent)」里没有写入权限")
+        Problem(reason: L10n.text("「%@」里没有写入权限", folder.lastPathComponent), isWriteDenied: true)
     }
 }
 
@@ -25,19 +26,19 @@ extension Problem {
             self = problem
             return
         }
-        AppLog.write("系统错误", error: error)
+        AppLog.write(L10n.text("系统错误"), error: error)
         switch Self.code(of: error) {
-        case ENOSPC, EDQUOT: self.init(reason: "磁盘空间不够")
-        case EROFS: self.init(reason: "这个磁盘是只读的")
+        case ENOSPC, EDQUOT: self.init(reason: L10n.text("磁盘空间不够"))
+        case EROFS: self.init(reason: L10n.text("这个磁盘是只读的"))
         case EACCES: self = .noPermission
-        case EPERM: self.init(reason: "macOS 不让超右访问它", isPrivacyBlock: true)
+        case EPERM: self.init(reason: L10n.text("macOS 不让超右访问它"), isPrivacyBlock: true)
         case ENOENT: self = .gone
-        case EEXIST: self.init(reason: "那里已经有同名的文件")
-        case ENAMETOOLONG: self.init(reason: "文件名太长")
-        case EFBIG: self.init(reason: "文件太大，这个磁盘放不下单个这么大的文件")
-        case EBUSY, ETXTBSY: self.init(reason: "文件正在被使用")
-        case EIO: self.init(reason: "磁盘读写出错")
-        case ENXIO, ENODEV, ESTALE, ETIMEDOUT: self.init(reason: "磁盘已经断开")
+        case EEXIST: self.init(reason: L10n.text("那里已经有同名的文件"))
+        case ENAMETOOLONG: self.init(reason: L10n.text("文件名太长"))
+        case EFBIG: self.init(reason: L10n.text("文件太大，这个磁盘放不下单个这么大的文件"))
+        case EBUSY, ETXTBSY: self.init(reason: L10n.text("文件正在被使用"))
+        case EIO: self.init(reason: L10n.text("磁盘读写出错"))
+        case ENXIO, ENODEV, ESTALE, ETIMEDOUT: self.init(reason: L10n.text("磁盘已经断开"))
         default: self.init(reason: error.localizedDescription.trimmingCharacters(in: CharacterSet(charactersIn: "。.")))
         }
     }

@@ -64,8 +64,8 @@ final class ConfigModel: ObservableObject {
             // 通知主程序立即刷新热键与菜单栏状态
             NotificationCenter.default.post(name: .srcConfigDidChange, object: nil)
         } catch {
-            AppLog.write("设置没能保存", error: error)
-            warning = "改动没能保存：\(error.localizedDescription)"
+            AppLog.write(L10n.text("设置没能保存"), error: error)
+            warning = L10n.text("改动没能保存：%@", error.localizedDescription)
         }
     }
 
@@ -89,22 +89,24 @@ final class ConfigModel: ObservableObject {
 // MARK: - 设置侧栏页签
 
 enum Pane: String, CaseIterable, Identifiable {
-    case general, menuitems, templates, openin, folders
+    case general, menuitems, templates, openin, folders, welcome
 
     var id: String { rawValue }
 
     var title: String {
         switch self {
-        case .general: return "通用"
-        case .menuitems: return "菜单项"
-        case .templates: return "新建文件"
-        case .openin: return "打开方式"
-        case .folders: return "常用目录"
+        case .welcome: return L10n.text("使用入门")
+        case .general: return L10n.text("通用")
+        case .menuitems: return L10n.text("菜单项")
+        case .templates: return L10n.text("新建文件")
+        case .openin: return L10n.text("打开方式")
+        case .folders: return L10n.text("常用目录")
         }
     }
 
     var prismIconID: String {
         switch self {
+        case .welcome: return "info"
         case .general: return "settings"
         case .menuitems: return "menu"
         case .templates: return "new"
@@ -163,8 +165,10 @@ struct SettingsView: View {
                     .interpolation(.high)
                     .frame(width: 36, height: 36)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text("超右")
-                        .font(.system(size: 16, weight: .bold))
+                    Text(L10n.text("超右"))
+                        .font(.system(size: L10n.isChinese ? 16 : 14, weight: .bold))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
                         .foregroundStyle(PrismUI.ink)
                     Text(Self.shortVersion)
                         .font(.system(size: 11))
@@ -175,17 +179,20 @@ struct SettingsView: View {
             .padding(.top, 36)
             .padding(.bottom, 12)
 
-            ForEach(Pane.allCases) { item in
+            ForEach(Pane.allCases.filter { $0 != .welcome }) { item in
                 SidebarRow(pane: item, isSelected: pane == item, isDark: colorScheme == .dark) {
                     pane = item
                 }
             }
 
             Spacer()
+            SidebarRow(pane: .welcome, isSelected: pane == .welcome, isDark: colorScheme == .dark) {
+                pane = .welcome
+            }
         }
         .padding(.horizontal, 11)
         .padding(.bottom, 15)
-        .frame(width: 164)
+        .frame(width: L10n.isChinese ? 164 : 202)
         .background(
             LinearGradient(
                 colors: colorScheme == .dark
@@ -200,6 +207,7 @@ struct SettingsView: View {
     @ViewBuilder
     private var content: some View {
         switch pane {
+        case .welcome: GeneralPane(model: model, showGuide: true)
         case .general: GeneralPane(model: model)
         case .menuitems: MenuPane(model: model, open: { pane = $0 })
         case .templates: TemplatesPane(model: model)
@@ -209,7 +217,7 @@ struct SettingsView: View {
     }
 
     private static var shortVersion: String {
-        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "3.0.1"
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "3.1.0"
     }
 }
 
@@ -267,7 +275,7 @@ private struct WarningBar: View {
                 .lineLimit(2)
             Spacer()
             if let backupURL {
-                Button("查看副本") {
+                Button(L10n.text("查看副本")) {
                     NSWorkspace.shared.activateFileViewerSelecting([backupURL])
                 }
                 .buttonStyle(.link)
