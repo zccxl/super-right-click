@@ -1,0 +1,187 @@
+import Foundation
+
+/// 配置存储：~/Library/Application Support/SuperRightClick/config.json
+///
+/// 只有主程序读写这个文件；沙盒里的扩展每次弹菜单前经本地通道来取。
+/// 读不懂的配置绝不直接覆盖：先给原文件留底，再换回上次的备份。
+enum ConfigStore {
+    /// 配置出过问题、已经自动处理时，用一句话告诉用户
+    static var onTrouble: ((String) -> Void)?
+
+    static var dirURL: URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("SuperRightClick", isDirectory: true)
+    }
+    static var configURL: URL { dirURL.appendingPathComponent("config.json") }
+    /// 上一次成功保存的内容
+    static var backupURL: URL { dirURL.appendingPathComponent("config.backup.json") }
+    static var cutboardURL: URL { dirURL.appendingPathComponent("cutboard.json") }
+
+    /// 右键请求来自多个线程；修复配置时不能两边同时动手
+    private static let lock = NSLock()
+
+    static func load() -> AppConfig {
+        lock.lock()
+        defer { lock.unlock() }
+
+        let data: Data
+        do {
+            data = try Data(contentsOf: configURL)
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+            let fresh = makeDefault()
+            try? write(fresh)
+            return fresh
+        } catch {
+            // 只是暂时读不到（权限、磁盘忙），先用备份顶着，不要写回去
+            AppLog.write("读取设置失败", error: error)
+            return backup() ?? makeDefault()
+        }
+
+        if let (config, losses) = decode(data) {
+            if losses > 0, let kept = keepDamaged(data) {
+                try? write(config)
+                report("设置文件里有 \(losses) 项读不懂，已经跳过。原文件留在 \(kept.lastPathComponent)")
+            }
+            return config
+        }
+
+        let kept = keepDamaged(data)
+        let restored = backup()
+        let config = restored ?? makeDefault()
+        // 留底没写成就先不动原文件
+        if let kept {
+            try? write(config)
+            report("设置文件损坏，已换回\(restored == nil ? "默认设置" : "上次保存的设置")。原文件留在 \(kept.lastPathComponent)")
+        }
+        return config
+    }
+
+    static func save(_ config: AppConfig) throws {
+        lock.lock()
+        defer { lock.unlock() }
+        try write(config)
+    }
+
+    private static func write(_ config: AppConfig) throws {
+        try FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        let data = try encoder.encode(config)
+        try data.write(to: configURL, options: .atomic)
+        try data.write(to: backupURL, options: .atomic)
+    }
+
+    private static func decode(_ data: Data) -> (config: AppConfig, losses: Int)? {
+        let losses = DecodeLosses()
+        let decoder = JSONDecoder()
+        decoder.userInfo[DecodeLosses.key] = losses
+        guard let config = try? decoder.decode(AppConfig.self, from: data) else { return nil }
+        return (config, losses.count)
+    }
+
+    private static func backup() -> AppConfig? {
+        (try? Data(contentsOf: backupURL)).flatMap(decode)?.config
+    }
+
+    private static func keepDamaged(_ data: Data) -> URL? {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyyMMdd-HHmmss"
+        let url = dirURL.appendingPathComponent("config-损坏-\(formatter.string(from: Date())).json")
+        do {
+            try data.write(to: url, options: .atomic)
+            return url
+        } catch {
+            AppLog.write("损坏的设置没能留底", error: error)
+            return nil
+        }
+    }
+
+    private static func report(_ message: String) {
+        AppLog.write(message)
+        onTrouble?(message)
+    }
+
+    // MARK: 剪切暂存（主程序维护；扩展随配置一起取走）
+
+    struct CutBoard: Codable {
+        let id: UUID
+        let files: [FileSelection]
+    }
+
+    static func readCutBoard() -> CutBoard? {
+        guard let data = try? Data(contentsOf: cutboardURL) else { return nil }
+        return try? JSONDecoder().decode(CutBoard.self, from: data)
+    }
+
+    static func readCutPaths() -> [String] {
+        guard let data = try? Data(contentsOf: cutboardURL) else { return [] }
+        if let board = try? JSONDecoder().decode(CutBoard.self, from: data) {
+            return board.files.map(\.path)
+        }
+        // 旧暂存可显示、取消，缺少身份的文件要重新剪切。
+        return (try? JSONDecoder().decode([String].self, from: data)) ?? []
+    }
+
+    static func writeCutBoard(_ files: [FileSelection]) throws {
+        guard !files.isEmpty else {
+            if FileManager.default.fileExists(atPath: cutboardURL.path) {
+                try FileManager.default.removeItem(at: cutboardURL)
+            }
+            return
+        }
+        try FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
+        let board = CutBoard(id: UUID(), files: files)
+        try JSONEncoder().encode(board).write(to: cutboardURL, options: .atomic)
+    }
+
+    // MARK: 默认配置
+
+    static func makeDefault() -> AppConfig {
+        AppConfig(
+            templates: defaultTemplates(),
+            openInApps: defaultOpenApps(),
+            folders: defaultFolders(),
+            modules: ModuleToggles()
+        )
+    }
+
+    static func defaultTemplates() -> [TemplateItem] {
+        [
+            TemplateItem(id: "tpl.txt", name: "文本文档", baseName: "新建文本文档", ext: "txt",
+                         symbol: "doc.plaintext", kind: .builtin, builtinKey: "txt"),
+            TemplateItem(id: "tpl.md", name: "Markdown", baseName: "新建Markdown", ext: "md",
+                         symbol: "chevron.left.forwardslash.chevron.right", kind: .builtin, builtinKey: "md"),
+            TemplateItem(id: "tpl.rtf", name: "RTF 文稿", baseName: "新建RTF文稿", ext: "rtf",
+                         symbol: "doc.text", kind: .builtin, builtinKey: "rtf"),
+            TemplateItem(id: "tpl.docx", name: "Word 文档", baseName: "新建Word文档", ext: "docx",
+                         symbol: "doc.richtext", kind: .builtin, builtinKey: "docx"),
+            TemplateItem(id: "tpl.xlsx", name: "Excel 表格", baseName: "新建Excel表格", ext: "xlsx",
+                         symbol: "tablecells", kind: .builtin, builtinKey: "xlsx"),
+            TemplateItem(id: "tpl.pptx", name: "PPT 演示文稿", baseName: "新建PPT演示文稿", ext: "pptx",
+                         symbol: "rectangle.stack", kind: .builtin, builtinKey: "pptx"),
+        ]
+    }
+
+    static func defaultOpenApps() -> [OpenInApp] {
+        let presets: [(id: String, name: String, symbol: String, bundleID: String, category: String)] = [
+            ("terminal", "终端", "terminal", "com.apple.Terminal", "terminal"),
+            ("iterm2", "iTerm2", "terminal", "com.googlecode.iterm2", "terminal"),
+            ("ghostty", "Ghostty", "terminal", "com.mitchellh.ghostty", "terminal"),
+            ("warp", "Warp", "terminal", "dev.warp.Warp-Stable", "terminal"),
+            ("vscode", "VS Code", "chevron.left.forwardslash.chevron.right", "com.microsoft.VSCode", "editor"),
+            ("cursor", "Cursor", "chevron.left.forwardslash.chevron.right", "com.todesktop.230313mzl4w4u92", "editor"),
+        ]
+        return presets.map {
+            OpenInApp(id: $0.id, name: $0.name, symbol: $0.symbol, bundleID: $0.bundleID,
+                      category: $0.category, isEnabled: OpenInApp.isInstalled(bundleID: $0.bundleID))
+        }
+    }
+
+    static func defaultFolders() -> [FolderItem] {
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        return [("桌面", "Desktop"), ("下载", "Downloads"), ("文稿", "Documents")]
+            .map { FolderItem(id: "folder." + $0.1, name: $0.0, path: home.appendingPathComponent($0.1).path) }
+            .filter { !$0.isMissing }
+    }
+}

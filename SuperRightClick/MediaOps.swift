@@ -1,0 +1,662 @@
+import AppKit
+import CoreGraphics
+import ImageIO
+import PDFKit
+import UniformTypeIdentifiers
+
+struct ImageConversionFailure {
+    let source: URL
+    let problem: Problem
+}
+
+struct ImageConversionSkip {
+    let source: URL
+    let reason: String
+}
+
+struct ImageConversionResult {
+    var products: [URL] = []
+    var skipped: [ImageConversionSkip] = []
+    var failed: [ImageConversionFailure] = []
+    var total: Int = 0
+    var undoID: String?
+}
+
+struct PDFMergeResult {
+    let url: URL
+    let pageCount: Int
+    var undoID: String?
+}
+
+/// 图片转换/压缩与多 PDF 合并。纯 ImageIO + PDFKit，零第三方库。
+/// 图片逐张在 autoreleasepool 内解码、写出，绝不把所有图片同时读进内存。
+enum MediaOps {
+    private enum ImageFormat {
+        case jpeg
+        case png
+        case heic
+
+        var typeIdentifier: CFString {
+            switch self {
+            case .jpeg: return UTType.jpeg.identifier as CFString
+            case .png: return UTType.png.identifier as CFString
+            case .heic: return UTType.heic.identifier as CFString
+            }
+        }
+
+        var ext: String {
+            switch self {
+            case .jpeg: return "jpg"
+            case .png: return "png"
+            case .heic: return "heic"
+            }
+        }
+
+        var isLossy: Bool { self != .png }
+    }
+
+    private struct FormatPlan {
+        let primary: ImageFormat
+        let alternative: ImageFormat?
+        let isCompression: Bool
+    }
+
+    private enum ConversionOutcome {
+        case product(FileOps.Output)
+        case skipped(String)
+    }
+
+    // MARK: - 图片转换 / 压缩
+
+    /// 同步处理（调用方放在后台线程）。每张图完成后回调 `(completed, total)`。
+    /// 成功后写入 UndoCenter，并仅在访达前台时选中新产物。
+    static func convertImages(_ urls: [URL], request: ImageConvertRequest,
+                              progress: ((Int, Int) -> Void)? = nil) -> ImageConversionResult {
+        let images = MediaFileClassifier.images(in: urls)
+        var result = ImageConversionResult(total: images.count)
+        guard !images.isEmpty else {
+            progress?(0, 0)
+            return result
+        }
+
+        var products: [URL] = []
+        var items: [UndoCenter.ProductItem] = []
+        for (index, url) in images.enumerated() {
+            autoreleasepool {
+                do {
+                    switch try convertOne(url, request: request) {
+                    case .product(let product):
+                        products.append(product.url)
+                        if let item = product.undoItem { items.append(item) }
+                    case .skipped(let reason):
+                        result.skipped.append(ImageConversionSkip(source: url, reason: reason))
+                    }
+                } catch {
+                    result.failed.append(ImageConversionFailure(source: url, problem: Problem(error)))
+                }
+            }
+            progress?(index + 1, images.count)
+        }
+        result.products = products
+
+        if !products.isEmpty {
+            if !items.isEmpty {
+                result.undoID = UndoCenter.shared.record(.products(
+                    kind: .convertImages, title: imageTransactionTitle(request.preset, count: items.count),
+                    items: items))
+            }
+            FinderBridge.revealIfFinderActive(products)
+        }
+        return result
+    }
+
+    private static func imageTransactionTitle(_ preset: ImageProcessPreset, count: Int) -> String {
+        switch preset {
+        case .jpg: return "转换 \(count) 张图片为 JPG"
+        case .png: return "转换 \(count) 张图片为 PNG"
+        case .heic: return "转换 \(count) 张图片为 HEIC"
+        case .compressStandard: return "标准压缩 \(count) 张图片"
+        case .compressSmall: return "更小体积压缩 \(count) 张图片"
+        }
+    }
+
+    private static func convertOne(_ url: URL, request: ImageConvertRequest) throws -> ConversionOutcome {
+        guard FileOps.Item(url, followLinks: false) != .missing else { throw Problem.gone }
+        guard let source = CGImageSourceCreateWithURL(
+            url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
+            CGImageSourceGetCount(source) > 0 else {
+            throw Problem(reason: "「\(url.lastPathComponent)」打不开，可能不是支持的图片格式")
+        }
+        let sourceProperties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any] ?? [:]
+        let split = FileOps.splitName(url)
+        let folder = url.deletingLastPathComponent()
+        let originalSize = fileSize(url)
+        let quality = min(max(request.quality, 0.30), 1.0)
+
+        guard let image = CGImageSourceCreateImageAtIndex(
+            source, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary) else {
+            throw Problem(reason: "「\(url.lastPathComponent)」解码失败")
+        }
+        let plan = formatPlan(for: url, preset: request.preset, properties: sourceProperties,
+                              imageHasAlpha: hasAlpha(image))
+        let orientation = orientation(from: sourceProperties)
+
+        if !plan.isCompression {
+            let prepared = prepareImage(image, format: plan.primary)
+            let properties = destinationProperties(orientation: orientation, quality: quality, format: plan.primary)
+            let product = try encodeAndCommit(image: prepared, type: plan.primary.typeIdentifier,
+                                              properties: properties, base: split.base,
+                                              ext: plan.primary.ext, in: folder)
+            return .product(product)
+        }
+
+        let attempts = compressionAttempts(preset: request.preset, quality: quality, plan: plan, image: image)
+        let product = try encodeCompressed(image: image, attempts: attempts, orientation: orientation,
+                                           base: split.base, in: folder, originalSize: originalSize)
+        if let product { return .product(product) }
+        return .skipped("已经足够小，没有生成更大的文件")
+    }
+
+    private static func formatPlan(for url: URL, preset: ImageProcessPreset,
+                                   properties: [CFString: Any]?,
+                                   imageHasAlpha: Bool? = nil) -> FormatPlan {
+        switch preset {
+        case .jpg:
+            return FormatPlan(primary: .jpeg, alternative: nil, isCompression: false)
+        case .png:
+            return FormatPlan(primary: .png, alternative: nil, isCompression: false)
+        case .heic:
+            return FormatPlan(primary: .heic, alternative: nil, isCompression: false)
+        case .compressStandard, .compressSmall:
+            let sourceExt = url.pathExtension.lowercased()
+            let alpha = imageHasAlpha ?? hasAlpha(properties: properties, sourceExt: sourceExt)
+            let primary: ImageFormat
+            if ["jpg", "jpeg"].contains(sourceExt) {
+                primary = .jpeg
+            } else if ["heic", "heif", "avif"].contains(sourceExt) {
+                primary = .heic
+            } else if alpha {
+                primary = .heic
+            } else {
+                primary = .jpeg
+            }
+            let alternative: ImageFormat?
+            if alpha {
+                alternative = nil
+            } else if primary == .jpeg {
+                alternative = .heic
+            } else {
+                alternative = .jpeg
+            }
+            return FormatPlan(primary: primary, alternative: alternative, isCompression: true)
+        }
+    }
+
+    private static func compressionAttempts(preset: ImageProcessPreset, quality: Double,
+                                            plan: FormatPlan, image: CGImage)
+        -> [(format: ImageFormat, quality: Double, scale: Double)] {
+        let isSmall = preset == .compressSmall
+        let minimum = isSmall ? 0.30 : min(quality, 0.50)
+        var attempts: [(format: ImageFormat, quality: Double, scale: Double)] = []
+        var current = quality
+        while current >= minimum - 0.0001 {
+            attempts.append((plan.primary, current, 1.0))
+            current -= isSmall ? 0.08 : 0.10
+        }
+        if let alternative = plan.alternative {
+            attempts.append((alternative, isSmall ? 0.42 : 0.62, 1.0))
+            if isSmall { attempts.append((alternative, 0.32, 1.0)) }
+        }
+        // 超大图（> 12MP）在质量降到最低仍不够小时，适度缩小尺寸再试。
+        if isSmall, image.width * image.height > 12_000_000 {
+            attempts.append((plan.primary, 0.45, 0.80))
+            attempts.append((plan.primary, 0.35, 0.65))
+            if let alternative = plan.alternative {
+                attempts.append((alternative, 0.35, 0.65))
+            }
+        }
+        return attempts
+    }
+
+    private static func encodeAndCommit(image: CGImage, type: CFString, properties: [CFString: Any],
+                                        base: String, ext: String, in folder: URL) throws -> FileOps.Output {
+        do {
+            return try FileOps.staged(in: folder) { temporary in
+                try encode(image, to: temporary, type: type, properties: properties)
+                return try FileOps.publish(temporary, base: base, ext: ext, in: folder)
+            }
+        } catch {
+            throw FileOps.explain(error, writingIn: folder)
+        }
+    }
+
+    private static func encodeCompressed(image: CGImage,
+                                         attempts: [(format: ImageFormat, quality: Double, scale: Double)],
+                                         orientation: Int?, base: String, in folder: URL,
+                                         originalSize: Int64) throws -> FileOps.Output? {
+        do {
+            return try FileOps.staged(in: folder) { temporary in
+                var lastFailure: Error?
+                var encoded = false
+                for attempt in attempts {
+                    try? FileManager.default.removeItem(at: temporary)
+                    let prepared = prepareImage(image, format: attempt.format, scale: attempt.scale)
+                    let properties = destinationProperties(orientation: orientation,
+                                                            quality: attempt.quality,
+                                                            format: attempt.format)
+                    do {
+                        try encode(prepared, to: temporary, type: attempt.format.typeIdentifier,
+                                   properties: properties)
+                    } catch {
+                        lastFailure = error
+                        continue
+                    }
+                    let size = fileSize(temporary)
+                    guard size > 0 else { continue }
+                    encoded = true
+                    guard size < originalSize else { continue }
+                    return try FileOps.publish(temporary, base: base, ext: attempt.format.ext, in: folder)
+                }
+                if !encoded { throw lastFailure ?? Problem(reason: "图片编码失败") }
+                return nil
+            }
+        } catch {
+            throw FileOps.explain(error, writingIn: folder)
+        }
+    }
+
+    private static func encode(_ image: CGImage, to url: URL, type: CFString,
+                               properties: [CFString: Any]) throws {
+        guard let destination = CGImageDestinationCreateWithURL(url as CFURL, type, 1, nil) else {
+            throw Problem(reason: "这个格式暂时写不出来")
+        }
+        CGImageDestinationAddImage(destination, image, properties as CFDictionary)
+        guard CGImageDestinationFinalize(destination) else {
+            throw Problem(reason: "图片写出失败")
+        }
+    }
+
+    private static func destinationProperties(orientation: Int?, quality: Double,
+                                              format: ImageFormat) -> [CFString: Any] {
+        var properties: [CFString: Any] = [:]
+        if let orientation { properties[kCGImagePropertyOrientation] = orientation }
+        if format.isLossy { properties[kCGImageDestinationLossyCompressionQuality] = quality }
+        return properties
+    }
+
+    private static func prepareImage(_ image: CGImage, format: ImageFormat, scale: Double = 1.0) -> CGImage {
+        var result = image
+        if scale < 0.999 {
+            let width = max(1, Int((Double(image.width) * scale).rounded()))
+            let height = max(1, Int((Double(image.height) * scale).rounded()))
+            let colorSpace = image.colorSpace
+                ?? CGColorSpace(name: CGColorSpace.sRGB)
+                ?? CGColorSpaceCreateDeviceRGB()
+            let alpha = hasAlpha(image)
+            let bitmapInfo = alpha
+                ? CGImageAlphaInfo.premultipliedLast.rawValue
+                : CGImageAlphaInfo.noneSkipLast.rawValue
+            if let context = CGContext(data: nil, width: width, height: height,
+                                       bitsPerComponent: 8, bytesPerRow: 0,
+                                       space: colorSpace, bitmapInfo: bitmapInfo) {
+                context.interpolationQuality = .high
+                context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+                if let scaled = context.makeImage() { result = scaled }
+            }
+        }
+        if format == .jpeg, hasAlpha(result) {
+            result = flattenedOnWhite(result)
+        } else if format == .heic, result.colorSpace?.model != .rgb {
+            result = convertedToRGB(result)
+        } else if format == .png, let model = result.colorSpace?.model,
+                  model != .rgb && model != .monochrome {
+            result = convertedToRGB(result)
+        }
+        return result
+    }
+
+    private static func hasAlpha(_ image: CGImage) -> Bool {
+        switch image.alphaInfo {
+        case .none, .noneSkipFirst, .noneSkipLast: return false
+        default: return true
+        }
+    }
+
+    private static func hasAlpha(properties: [CFString: Any]?, sourceExt: String) -> Bool {
+        if let value = properties?[kCGImagePropertyHasAlpha] as? Bool { return value }
+        if let value = properties?[kCGImagePropertyHasAlpha] as? NSNumber { return value.boolValue }
+        return ["png", "gif", "webp", "tiff", "tif"].contains(sourceExt)
+    }
+
+    /// PNG 透明通道转 JPG 时铺白底，避免透明区域变黑。
+    private static func flattenedOnWhite(_ image: CGImage) -> CGImage {
+        let colorSpace: CGColorSpace
+        if let space = image.colorSpace, space.model == .rgb {
+            colorSpace = space
+        } else {
+            colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+        }
+        guard let context = CGContext(data: nil, width: image.width, height: image.height,
+                                      bitsPerComponent: 8, bytesPerRow: 0, space: colorSpace,
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {
+            return image
+        }
+        context.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        return context.makeImage() ?? image
+    }
+
+    private static func convertedToRGB(_ image: CGImage) -> CGImage {
+        let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+        let alpha = hasAlpha(image)
+        let bitmapInfo = alpha
+            ? CGImageAlphaInfo.premultipliedLast.rawValue
+            : CGImageAlphaInfo.noneSkipLast.rawValue
+        guard let context = CGContext(data: nil, width: image.width, height: image.height,
+                                      bitsPerComponent: 8, bytesPerRow: 0, space: colorSpace,
+                                      bitmapInfo: bitmapInfo) else { return image }
+        context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        return context.makeImage() ?? image
+    }
+
+    // MARK: - 图片体积估算
+
+    /// 异步估算输出名与体积；缩略图采样 + 缓存，不阻塞主线程。
+    static func estimateImages(_ urls: [URL], preset: ImageProcessPreset, quality: Double,
+                               completion: @escaping ([ImageEstimate]) -> Void) {
+        DispatchQueue.global(qos: .userInitiated).async {
+            let result = estimates(urls, presets: [preset], quality: quality)[preset] ?? []
+            DispatchQueue.main.async { completion(result) }
+        }
+    }
+
+    /// 同一张图的所有预设共用源信息和缩略图。大批量时只保留少量最近的缩略图。
+    private struct Sample {
+        let thumbnail: CGImage?
+        let dimensions: (width: Int, height: Int)?
+        let alpha: Bool
+    }
+
+    private static var samples: [String: Sample] = [:]
+
+    private static func sample(_ url: URL, key: String) -> Sample {
+        cacheLock.lock()
+        let cached = samples[key]
+        cacheLock.unlock()
+        if let cached { return cached }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: false,
+            kCGImageSourceThumbnailMaxPixelSize: 256,
+            kCGImageSourceShouldCacheImmediately: true
+        ]
+        let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary)
+        let properties = source.flatMap { CGImageSourceCopyPropertiesAtIndex($0, 0, nil) as? [CFString: Any] }
+        let thumb = source.flatMap { CGImageSourceCreateThumbnailAtIndex($0, 0, options as CFDictionary) }
+        let value = Sample(thumbnail: thumb, dimensions: pixelSize(from: properties),
+                           alpha: thumb.map(hasAlpha) ?? hasAlpha(properties: properties, sourceExt: url.pathExtension.lowercased()))
+        if thumb != nil {
+            cacheLock.lock()
+            if samples.count >= 24, let victim = samples.keys.first { samples.removeValue(forKey: victim) }
+            samples[key] = value
+            cacheLock.unlock()
+        }
+        return value
+    }
+
+    static func estimates(_ urls: [URL], presets: [ImageProcessPreset],
+                          quality: Double) -> [ImageProcessPreset: [ImageEstimate]] {
+        var results: [ImageProcessPreset: [ImageEstimate]] = [:]
+        var reserved: [ImageProcessPreset: [String: Set<String>]] = [:]
+        for url in urls where MediaFileClassifier.isImage(url) {
+            if Task.isCancelled { break }
+            autoreleasepool {
+                var identity = FileIdentity.capture(url)
+                if identity?.type == S_IFLNK {
+                    identity = FileIdentity.capture(url.resolvingSymlinksInPath())
+                }
+                let original = identity?.size ?? 0
+                let key = cacheKey(url: url, identity: identity)
+                let sample = sample(url, key: key)
+                let folder = url.deletingLastPathComponent()
+                let split = FileOps.splitName(url)
+                for preset in presets {
+                    if Task.isCancelled { return }
+                    let q = preset.supportsQuality ? min(max(quality, 0.30), 1.0) : 1
+                    let plan = formatPlan(for: url, preset: preset, properties: nil, imageHasAlpha: sample.alpha)
+                    let name = FileOps.nextFreeName(split.base, plan.primary.ext, in: folder,
+                                                    reserved: reserved[preset]?[folder.path] ?? [])
+                    reserved[preset, default: [:]][folder.path, default: []]
+                        .insert(BatchRenamePlan.normalizedKey(name, in: folder))
+                    let bytes = estimateBytes(for: url, preset: preset, quality: q, plan: plan,
+                                              sample: sample, key: "\(key)|\(preset.rawValue)|\(Int((q * 100).rounded()))",
+                                              originalBytes: original)
+                    results[preset, default: []].append(ImageEstimate(sourceURL: url, outputName: name,
+                                                                      originalBytes: original, estimatedBytes: bytes))
+                }
+            }
+        }
+        return results
+    }
+
+    private static func estimateBytes(for url: URL, preset: ImageProcessPreset, quality: Double,
+                                      plan: FormatPlan, sample: Sample, key: String,
+                                      originalBytes: Int64) -> Int64 {
+        if let cached = cachedEstimate(key) { return cached }
+        let sampled = sampleEstimate(sample, plan: plan, quality: quality)
+        var estimate = sampled ?? heuristicEstimate(url: url, preset: preset, quality: quality,
+                                                    originalBytes: originalBytes)
+        if plan.isCompression {
+            if originalBytes <= 0 {
+                estimate = 0
+            } else {
+                estimate = min(estimate, originalBytes)
+            }
+        } else {
+            estimate = max(1, estimate)
+        }
+        storeEstimate(key, estimate)
+        return estimate
+    }
+
+    private static func sampleEstimate(_ sample: Sample, plan: FormatPlan, quality: Double) -> Int64? {
+        guard let thumbnail = sample.thumbnail else { return nil }
+        let prepared = prepareImage(thumbnail, format: plan.primary)
+        let destinationProperties = destinationProperties(orientation: nil, quality: quality,
+                                                          format: plan.primary)
+        let data = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(
+            data as CFMutableData, plan.primary.typeIdentifier, 1, nil) else { return nil }
+        CGImageDestinationAddImage(destination, prepared, destinationProperties as CFDictionary)
+        guard CGImageDestinationFinalize(destination) else { return nil }
+        let thumbnailBytes = Int64(data.length)
+        guard thumbnailBytes > 0 else { return nil }
+        let full = sample.dimensions
+        let fullPixels = Double((full?.width ?? thumbnail.width) * (full?.height ?? thumbnail.height))
+        let thumbnailPixels = Double(max(1, thumbnail.width * thumbnail.height))
+        let ratio = max(1.0, fullPixels / thumbnailPixels)
+        let factor = plan.primary == .png ? 1.0 : 0.82
+        return Int64(Double(thumbnailBytes) * ratio * factor)
+    }
+
+    private static func heuristicEstimate(url: URL, preset: ImageProcessPreset, quality: Double,
+                                          originalBytes: Int64) -> Int64 {
+        let sourceExt = url.pathExtension.lowercased()
+        let base = Double(max(0, originalBytes))
+        let value: Double
+        switch preset {
+        case .jpg:
+            let factor: Double = ["jpg", "jpeg"].contains(sourceExt) ? 1.0 : (sourceExt == "png" ? 0.45 : 1.15)
+            value = base * (quality / 0.85) * factor
+        case .png:
+            value = base * (sourceExt == "png" ? 1.0 : 1.8)
+        case .heic:
+            let factor: Double = ["heic", "heif", "avif"].contains(sourceExt) ? 1.0 : 0.6
+            value = base * (quality / 0.82) * factor
+        case .compressStandard:
+            value = base * 0.78
+        case .compressSmall:
+            value = base * 0.55
+        }
+        return Int64(value.rounded())
+    }
+
+    private static let cacheLock = NSLock()
+    private static var estimateCache: [String: Int64] = [:]
+    private static let cacheLimit = 512
+
+    private static func cacheKey(url: URL, identity: FileIdentity?) -> String {
+        let stamp = identity.map {
+            "\($0.volume):\($0.inode):\($0.size):\($0.mtimeSec):\($0.mtimeNsec)"
+        } ?? "missing"
+        return "\(url.path)|\(stamp)"
+    }
+
+    private static func cachedEstimate(_ key: String) -> Int64? {
+        cacheLock.lock()
+        defer { cacheLock.unlock() }
+        return estimateCache[key]
+    }
+
+    private static func storeEstimate(_ key: String, _ value: Int64) {
+        cacheLock.lock()
+        defer { cacheLock.unlock() }
+        if estimateCache.count >= cacheLimit { estimateCache.removeAll(keepingCapacity: true) }
+        estimateCache[key] = value
+    }
+
+    // MARK: - PDF 检查 / 合并
+
+    /// 异步读取每份 PDF 的页数、体积与加密状态；回调在主线程。
+    static func inspectPDFs(_ urls: [URL], completion: @escaping ([PDFItemInfo]) -> Void) {
+        let pdfs = MediaFileClassifier.pdfs(in: urls)
+        DispatchQueue.global(qos: .userInitiated).async {
+            let infos = pdfs.map { url -> PDFItemInfo in
+                autoreleasepool {
+                    let size = fileSize(url)
+                    guard let document = PDFDocument(url: url) else {
+                        return PDFItemInfo(url: url, pageCount: 0, fileSize: size, isLocked: false)
+                    }
+                    let locked = document.isLocked
+                        || (document.isEncrypted && !document.unlock(withPassword: ""))
+                    return PDFItemInfo(url: url, pageCount: document.pageCount,
+                                       fileSize: size, isLocked: locked)
+                }
+            }
+            DispatchQueue.main.async { completion(infos) }
+        }
+    }
+
+    /// 严格按传入顺序合并 PDF。遇到加密/损坏/只读立即中止；成功后写入 UndoCenter 并选中产物。
+    static func mergePDFs(_ urls: [URL], progress: ((Int, Int) -> Void)? = nil)
+        -> Result<PDFMergeResult, Problem> {
+        let pdfs = MediaFileClassifier.pdfs(in: urls)
+        guard pdfs.count >= 2 else {
+            return .failure(Problem(reason: "至少要选两份 PDF 才能合并"))
+        }
+        let first = pdfs[0]
+        let folder = first.deletingLastPathComponent()
+        if (try? folder.resourceValues(forKeys: [.volumeIsReadOnlyKey]))?.volumeIsReadOnly == true {
+            return .failure(Problem(reason: "这个磁盘是只读的，换到可写文件夹再合并"))
+        }
+        if FileOps.isReadOnly(folder) {
+            return .failure(.cannotWrite(folder))
+        }
+
+        let progressTotal = 100
+        var documents: [PDFDocument] = []
+        var totalPages = 0
+        for (index, url) in pdfs.enumerated() {
+            let loaded: Result<PDFDocument, Problem> = autoreleasepool { loadMergeablePDF(url) }
+            switch loaded {
+            case .failure(let problem):
+                return .failure(problem)
+            case .success(let document):
+                documents.append(document)
+                totalPages += document.pageCount
+                progress?((index + 1) * 20 / pdfs.count, progressTotal)
+            }
+        }
+
+        let output = PDFDocument()
+        var reported = 20
+        for document in documents {
+            for pageIndex in 0..<document.pageCount {
+                guard let page = document.page(at: pageIndex) else {
+                    return .failure(Problem(reason: "读取 PDF 页面失败，没能合并"))
+                }
+                output.insert(page, at: output.pageCount)
+                let percent = 20 + output.pageCount * 65 / max(totalPages, 1)
+                if percent > reported {
+                    progress?(percent, progressTotal)
+                    reported = percent
+                }
+            }
+        }
+        guard output.pageCount == totalPages else {
+            return .failure(Problem(reason: "合并后的页数不对，已取消"))
+        }
+
+        let base = FileOps.splitName(first).base + "-合并"
+        let published: FileOps.Output
+        do {
+            published = try FileOps.staged(in: folder) { temporary in
+                guard output.write(to: temporary) else {
+                    throw Problem(reason: "没能写入合并后的 PDF")
+                }
+                return try FileOps.publish(temporary, base: base, ext: "pdf", in: folder)
+            }
+        } catch {
+            return .failure(FileOps.explain(error, writingIn: folder))
+        }
+
+        var undoID: String?
+        if let item = published.undoItem {
+            undoID = UndoCenter.shared.record(.products(
+                kind: .mergePDFs, title: "合并 \(pdfs.count) 份 PDF", items: [item]))
+        }
+        progress?(progressTotal, progressTotal)
+        FinderBridge.revealIfFinderActive([published.url])
+        return .success(PDFMergeResult(url: published.url, pageCount: totalPages, undoID: undoID))
+    }
+
+    private static func loadMergeablePDF(_ url: URL) -> Result<PDFDocument, Problem> {
+        guard FileOps.Item(url, followLinks: false) != .missing else {
+            return .failure(Problem(reason: "「\(url.lastPathComponent)」已经不在了", isGone: true))
+        }
+        guard let document = PDFDocument(url: url) else {
+            return .failure(Problem(reason: "「\(url.lastPathComponent)」打不开，可能已经损坏"))
+        }
+        if document.isLocked || (document.isEncrypted && !document.unlock(withPassword: "")) {
+            return .failure(Problem(
+                reason: "「\(url.lastPathComponent)」有密码保护，没能合并。先在「预览」里解锁另存后再合并"))
+        }
+        guard document.pageCount > 0 else {
+            return .failure(Problem(reason: "「\(url.lastPathComponent)」里没有可合并的页面"))
+        }
+        return .success(document)
+    }
+
+    // MARK: - 小工具
+
+    private static func orientation(from properties: [CFString: Any]) -> Int? {
+        if let value = properties[kCGImagePropertyOrientation] as? Int { return value }
+        if let value = properties[kCGImagePropertyOrientation] as? NSNumber { return value.intValue }
+        return nil
+    }
+
+    private static func pixelSize(from properties: [CFString: Any]?) -> (width: Int, height: Int)? {
+        guard let properties,
+              let width = (properties[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue,
+              let height = (properties[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue,
+              width > 0, height > 0 else { return nil }
+        return (width, height)
+    }
+
+    private static func fileSize(_ url: URL) -> Int64 {
+        guard let attributes = try? FileManager.default.attributesOfItem(atPath: url.path),
+              let size = attributes[.size] as? NSNumber else { return 0 }
+        return size.int64Value
+    }
+}

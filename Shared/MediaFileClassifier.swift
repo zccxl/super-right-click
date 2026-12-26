@@ -1,0 +1,212 @@
+import Foundation
+
+/// 文件类型识别与多格式路径排版（主程序、扩展与设置界面共用）
+enum MediaFileClassifier {
+    /// ImageIO 支持读入的常见图片扩展名（WebP 仅读入不写出）
+    static let readableImageExtensions: Set<String> = [
+        "heic", "heif", "jpg", "jpeg", "png", "webp", "tiff", "tif", "bmp", "gif", "avif",
+    ]
+
+    static func isImage(_ url: URL) -> Bool {
+        readableImageExtensions.contains(url.pathExtension.lowercased())
+    }
+
+    static func isPDF(_ url: URL) -> Bool {
+        url.pathExtension.lowercased() == "pdf"
+    }
+
+    static func isZip(_ url: URL) -> Bool {
+        url.pathExtension.lowercased() == "zip"
+    }
+
+    static func images(in urls: [URL]) -> [URL] {
+        urls.filter(isImage)
+    }
+
+    static func pdfs(in urls: [URL]) -> [URL] {
+        urls.filter(isPDF)
+    }
+
+    static func zips(in urls: [URL]) -> [URL] {
+        urls.filter(isZip)
+    }
+}
+
+/// 路径复制的 4 种写法（快捷面板 Q 与右键小工具共用）
+enum PathCopyFormat: String, Codable, CaseIterable, Identifiable {
+    case shell      // 终端转义路径，如 ~/Desktop/第1.2节\ 接口说明.md
+    case tilde      // 用 ~ 简写，如 ~/Desktop/第1.2节 接口说明.md
+    case markdown   // Markdown 链接，如 [第1.2节 接口说明.md](file:///...)
+    case absolute   // 完整路径，如 /Users/.../第1.2节 接口说明.md
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .shell: return "终端路径"
+        case .tilde: return "用 ~ 简写"
+        case .markdown: return "Markdown 链接"
+        case .absolute: return "完整路径"
+        }
+    }
+
+    var shortLabel: String {
+        switch self {
+        case .shell: return "终端路径"
+        case .tilde: return "~ 简写"
+        case .markdown: return "Markdown"
+        case .absolute: return "完整路径"
+        }
+    }
+
+    var iconName: String {
+        switch self {
+        case .shell: return "shell"
+        case .tilde: return "tilde"
+        case .markdown: return "mdlink"
+        case .absolute: return "absolute"
+        }
+    }
+
+    /// 把文件 URL 格式化为对应的字符串
+    func format(_ url: URL) -> String {
+        let full = url.path
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        let shortened: String
+        if full == home {
+            shortened = "~"
+        } else if full.hasPrefix(home + "/") {
+            shortened = "~" + full.dropFirst(home.count)
+        } else {
+            shortened = full
+        }
+
+        switch self {
+        case .absolute:
+            return full
+        case .tilde:
+            return shortened
+        case .shell:
+            return Self.escapeForShell(shortened)
+        case .markdown:
+            let name = url.lastPathComponent
+                .replacingOccurrences(of: "\\", with: "\\\\")
+                .replacingOccurrences(of: "[", with: "\\[")
+                .replacingOccurrences(of: "]", with: "\\]")
+            let encoded = url.absoluteString
+                .replacingOccurrences(of: "(", with: "%28")
+                .replacingOccurrences(of: ")", with: "%29")
+            return "[\(name)](\(encoded))"
+        }
+    }
+
+    /// 转义终端特殊字符，保留开头的 ~/ 不转义 ~
+    private static func escapeForShell(_ path: String) -> String {
+        let prefix: String
+        let body: Substring
+        if path.hasPrefix("~/") {
+            prefix = "~/"
+            body = path.dropFirst(2)
+        } else if path == "~" {
+            return "~"
+        } else {
+            prefix = ""
+            body = path[...]
+        }
+        let special: Set<Character> = [
+            " ", "\t", "\"", "'", "\\", "$", "`", "!", "&", "|", ";", "(", ")", "<", ">", "*", "?", "[", "]", "{", "}", "#",
+        ]
+        var out = prefix
+        out.reserveCapacity(path.count + 8)
+        for ch in body {
+            if special.contains(ch) { out.append("\\") }
+            out.append(ch)
+        }
+        return out
+    }
+}
+
+/// 图片处理预设（macOS ImageIO 实测不支持写出 WebP，本版提供 JPG / PNG / HEIC 与两档压缩）
+enum ImageProcessPreset: String, Codable, CaseIterable, Identifiable {
+    case jpg
+    case png
+    case heic
+    case compressStandard
+    case compressSmall
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .jpg: return "转为 JPG"
+        case .png: return "转为 PNG"
+        case .heic: return "转为 HEIC"
+        case .compressStandard: return "压缩图片（标准）"
+        case .compressSmall: return "压缩图片（更小体积）"
+        }
+    }
+
+    var shortLabel: String {
+        switch self {
+        case .jpg: return "转为 JPG"
+        case .png: return "转为 PNG"
+        case .heic: return "转为 HEIC"
+        case .compressStandard: return "标准压缩"
+        case .compressSmall: return "更小体积"
+        }
+    }
+
+    /// 固定输出扩展名；压缩档位沿用或归一为适合有损压缩的格式
+    var targetExtension: String? {
+        switch self {
+        case .jpg: return "jpg"
+        case .png: return "png"
+        case .heic: return "heic"
+        case .compressStandard, .compressSmall: return nil
+        }
+    }
+
+    var supportsQuality: Bool {
+        self != .png
+    }
+
+    var defaultQuality: Double {
+        switch self {
+        case .jpg: return 0.85
+        case .png: return 1.0
+        case .heic: return 0.82
+        case .compressStandard: return 0.78
+        case .compressSmall: return 0.58
+        }
+    }
+}
+
+struct ImageConvertRequest: Codable, Equatable {
+    var preset: ImageProcessPreset
+    var quality: Double
+
+    init(preset: ImageProcessPreset, quality: Double? = nil) {
+        self.preset = preset
+        self.quality = min(max(quality ?? preset.defaultQuality, 0.30), 1.0)
+    }
+
+    func encodedPayload() -> String {
+        guard let data = try? JSONEncoder().encode(self),
+              let str = String(data: data, encoding: .utf8) else {
+            return preset.rawValue
+        }
+        return str
+    }
+
+    static func decode(payload: String?) -> ImageConvertRequest? {
+        guard let payload, !payload.isEmpty else { return nil }
+        if let data = payload.data(using: .utf8),
+           let decoded = try? JSONDecoder().decode(ImageConvertRequest.self, from: data) {
+            return decoded
+        }
+        if let preset = ImageProcessPreset(rawValue: payload) {
+            return ImageConvertRequest(preset: preset)
+        }
+        return nil
+    }
+}

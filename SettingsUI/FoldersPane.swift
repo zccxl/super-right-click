@@ -1,0 +1,179 @@
+import SwiftUI
+
+/// 「常用目录」：1–2 最近使用自动置顶，3–5 固定快捷位，右键与快捷面板共用
+struct FoldersPane: View {
+    @ObservedObject var model: ConfigModel
+    @State private var note: String?
+
+    private let rowHeight: CGFloat = 54
+
+    var body: some View {
+        let slots = model.config.quickPanelFolderSlots()
+        let slotMap: [String: FolderSlot] = Dictionary(
+            slots.compactMap { slot in slot.folder.map { ($0.path, slot) } },
+            uniquingKeysWith: { first, _ in first }
+        )
+
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                PrismPageHeader(
+                    title: "常用目录",
+                    subtitle: "快捷面板数字键 1–2 自动显示最近使用的 2 个目录，3–5 按下方顺序固定展示。"
+                )
+
+                PrismGroup(footer: "会出现在快捷面板数字带、S/C/G 列表，以及右键「移动到」「复制到」「常用目录」里。拖动可调固定顺序。") {
+                    if model.config.folders.isEmpty {
+                        Text("还没有文件夹。添加以后，按数字键或右键就能把文件直接移动或复制过去。")
+                            .font(.system(size: 12.5))
+                            .foregroundStyle(PrismUI.muted)
+                            .padding(.vertical, 14)
+                    } else {
+                        ReorderableStack(
+                            items: model.config.folders.map { .init(id: $0.id, height: rowHeight) },
+                            onMove: move,
+                            row: { id, isLifted in
+                                row(id: id, isLifted: isLifted, slotMap: slotMap)
+                            }
+                        )
+                    }
+                    Divider().overlay(PrismUI.line)
+                    HStack(spacing: 10) {
+                        Button("添加文件夹…") { add() }
+                            .controlSize(.small)
+                        if let note {
+                            Text(note)
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(PrismUI.muted)
+                        }
+                        Spacer()
+                    }
+                    .frame(height: 42)
+                }
+            }
+            .padding(20)
+        }
+    }
+
+    @ViewBuilder
+    private func row(id: String, isLifted: Bool, slotMap: [String: FolderSlot]) -> some View {
+        if let index = model.config.folders.firstIndex(where: { $0.id == id }) {
+            let folder = model.config.folders[index]
+            let slot = slotMap[folder.path]
+            HStack(spacing: 10) {
+                Image(systemName: "line.3.horizontal")
+                    .foregroundStyle(PrismUI.dim)
+                    .accessibilityHidden(true)
+
+                RowLabel(
+                    title: folder.name,
+                    detail: folder.isMissing ? "未连接或找不到：\(folder.path)" : folder.path,
+                    isProblem: folder.isMissing,
+                    icon: MenuIconFactory.prismIcon("folder", size: 20, dimmed: folder.isMissing),
+                    detailLines: 1
+                )
+                .help(folder.path)
+
+                Spacer(minLength: 8)
+
+                if let slot, folder.isEnabled, !folder.isMissing {
+                    Text(slot.isRecent ? "最近 · 键 \(slot.number)" : "固定 · 键 \(slot.number)")
+                        .font(.system(size: 11, weight: .semibold, design: .rounded))
+                        .foregroundStyle(slot.isRecent ? PrismUI.cyan : PrismUI.blue)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2.5)
+                        .background(PrismUI.markBg, in: Capsule())
+                }
+
+                if folder.isMissing {
+                    Button("重新选择…") { relocate(folder) }
+                        .controlSize(.small)
+                }
+
+                Button {
+                    model.config.folders.removeAll { $0.id == id }
+                } label: {
+                    Image(systemName: "trash")
+                        .foregroundStyle(PrismUI.muted)
+                }
+                .buttonStyle(.borderless)
+                .help("从列表里去掉（文件夹本身不会被删除）")
+                .accessibilityLabel("从列表里去掉 \(folder.name)")
+
+                BareSwitch(label: folder.name, isOn: enabled(id))
+            }
+            .frame(height: rowHeight)
+            .background {
+                if isLifted {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(Color(nsColor: .controlBackgroundColor))
+                        .shadow(color: .black.opacity(0.25), radius: 7, y: 3)
+                        .padding(.horizontal, -6)
+                }
+            }
+            .overlay(alignment: .bottom) {
+                if !isLifted, index < model.config.folders.count - 1 {
+                    Divider().overlay(PrismUI.line)
+                }
+            }
+            .contentShape(Rectangle())
+            .contextMenu {
+                Button("上移") { move(id, to: index - 1) }.disabled(index == 0)
+                Button("下移") { move(id, to: index + 1) }.disabled(index == model.config.folders.count - 1)
+            }
+            .accessibilityAction(named: "上移") { move(id, to: index - 1) }
+            .accessibilityAction(named: "下移") { move(id, to: index + 1) }
+        }
+    }
+
+    private func enabled(_ id: String) -> Binding<Bool> {
+        Binding(get: { model.config.folders.first { $0.id == id }?.isEnabled ?? false }, set: { value in
+            guard let index = model.config.folders.firstIndex(where: { $0.id == id }) else { return }
+            model.config.folders[index].isEnabled = value
+        })
+    }
+
+    private func move(_ id: String, to index: Int) {
+        var folders = model.config.folders
+        guard let from = folders.firstIndex(where: { $0.id == id }) else { return }
+        let folder = folders.remove(at: from)
+        folders.insert(folder, at: min(max(index, 0), folders.count))
+        model.config.folders = folders
+    }
+
+    // MARK: - 选择文件夹
+
+    private func add() {
+        let known = Set(model.config.folders.map(\.path))
+        let picked = choose("选择要添加的文件夹，可以一次选多个", multiple: true)
+        let new = picked.filter { !known.contains($0.path) }
+        model.config.folders += new.map {
+            FolderItem(id: "folder." + UUID().uuidString, name: $0.lastPathComponent, path: $0.path)
+        }
+        note = picked.count > new.count ? "选中的文件夹里有 \(picked.count - new.count) 个已经在列表里了" : nil
+    }
+
+    private func relocate(_ folder: FolderItem) {
+        guard let url = choose("「\(folder.name)」现在在哪里？", multiple: false).first,
+              let index = model.config.folders.firstIndex(where: { $0.id == folder.id }) else { return }
+        guard !model.config.folders.contains(where: { $0.path == url.path }) else {
+            note = "「\(url.lastPathComponent)」已经在列表里了"
+            return
+        }
+        var updated = folder
+        if folder.name == (folder.path as NSString).lastPathComponent { updated.name = url.lastPathComponent }
+        updated.path = url.path
+        model.config.folders[index] = updated
+        note = nil
+    }
+
+    private func choose(_ message: String, multiple: Bool) -> [URL] {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = true
+        panel.allowsMultipleSelection = multiple
+        panel.message = message
+        panel.prompt = "选择"
+        return panel.runModal() == .OK ? panel.urls : []
+    }
+}

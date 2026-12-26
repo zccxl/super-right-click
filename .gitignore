@@ -1,0 +1,27 @@
+# XcodeGen and local build products
+/SuperRightClick.xcodeproj/
+build/
+dist/
+DerivedData/
+xcuserdata/
+.DS_Store
+*.dmg
+*.xcarchive
+*.dSYM/
+
+# Local signing material and developer settings
+*.p12
+*.pfx
+*.cer
+*.pem
+*.key
+*.p8
+*.provisionprofile
+*.mobileprovision
+*.xcconfig
+.env
+.env.*
+*.log
+.zcode/
+.zcodeignore
+.orca/

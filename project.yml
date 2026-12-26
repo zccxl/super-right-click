@@ -1,0 +1,116 @@
+name: SuperRightClick
+options:
+  bundleIdPrefix: com.zxl
+  deploymentTarget:
+    macOS: "14.0"
+  createIntermediateGroups: true
+
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MACOSX_DEPLOYMENT_TARGET: "14.0"
+    # 本地运行访达扩展时，通过 SIGN_IDENTITY 为所有目标指定同一签名身份。
+    CODE_SIGN_STYLE: Manual
+    CODE_SIGN_IDENTITY: "-"
+    DEVELOPMENT_TEAM: ""
+    ENABLE_HARDENED_RUNTIME: NO
+    CURRENT_PROJECT_VERSION: 1
+    MARKETING_VERSION: 3.0.1
+  configs:
+    release:
+      # 发布版不带「允许调试」标记（get-task-allow）。带着它，别的程序就能附加到超右上，
+      # 借用它的完整磁盘访问权限，本地端口的身份验证也形同虚设
+      CODE_SIGN_INJECT_BASE_ENTITLEMENTS: NO
+
+targets:
+  SuperRightClick:
+    type: application
+    platform: macOS
+    sources:
+      - path: SuperRightClick
+      - path: Shared
+      - path: Resources/Templates
+        buildPhase: resources
+      - path: Resources/AppIcon.icns
+        buildPhase: resources
+      - path: LICENSE
+        buildPhase: resources
+    dependencies:
+      - target: FinderExtension
+        embed: true
+        codeSign: true
+      - target: SettingsUI
+        embed: true
+        codeSign: true
+        link: false
+    info:
+      path: SuperRightClick/Info.plist
+      properties:
+        CFBundleDisplayName: 超右
+        # 界面只有中文：声明以后，选择文件夹的窗口、右键菜单这些系统提供的文字也会是中文
+        CFBundleDevelopmentRegion: zh-Hans
+        CFBundleLocalizations: [zh-Hans]
+        CFBundleName: SuperRightClick
+        CFBundleIconFile: AppIcon
+        NSAppleEventsUsageDescription: 超右会请访达帮忙：读取当前选中项以显示快捷面板、选中刚新建的文件并进入改名，以及在需要时移动或恢复文件。
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        LSUIElement: true
+        LSMinimumSystemVersion: "14.0"
+        NSPrincipalClass: NSApplication
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.zxl.superrightclick
+        PRODUCT_NAME: SuperRightClick
+
+  FinderExtension:
+    type: app-extension
+    platform: macOS
+    sources:
+      - path: FinderExtension
+      - path: Shared
+    info:
+      path: FinderExtension/Info.plist
+      properties:
+        CFBundleDisplayName: 超右
+        # 界面只有中文：声明以后，选择文件夹的窗口、右键菜单这些系统提供的文字也会是中文
+        CFBundleDevelopmentRegion: zh-Hans
+        CFBundleLocalizations: [zh-Hans]
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        LSMinimumSystemVersion: "14.0"
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.FinderSync
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).FinderSync
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.zxl.superrightclick.FinderExtension
+        PRODUCT_NAME: FinderExtension
+        CODE_SIGN_ENTITLEMENTS: FinderExtension/FinderExtension.entitlements
+
+  SettingsUI:
+    type: framework
+    platform: macOS
+    sources:
+      - path: SettingsUI
+      - path: Shared
+    info:
+      path: SettingsUI/Info.plist
+      properties:
+        CFBundleDisplayName: SettingsUI
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.zxl.superrightclick.SettingsUI
+        PRODUCT_NAME: SettingsUI
+
+schemes:
+  SuperRightClick:
+    build:
+      targets:
+        SuperRightClick: all
+        FinderExtension: all
+        SettingsUI: all
+    run:
+      config: Debug

@@ -1,0 +1,23 @@
+#!/bin/zsh
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+if (( $# > 1 )) || [[ -n "${1:-}" && "$1" != --include-system-trash ]]; then
+  echo "Usage: scripts/test.sh [--include-system-trash]" >&2
+  exit 2
+fi
+mkdir -p build
+test_dir=$(mktemp -d build/core-tests.XXXXXX)
+trap 'rm -rf "$test_dir"' EXIT
+
+swiftc -parse-as-library -swift-version 5 -D CORE_TESTS -o "$test_dir/test_core" \
+  Shared/ActionInfo.swift Shared/AppConfig.swift Shared/AppLog.swift \
+  Shared/BatchRenamePlan.swift Shared/FileIdentity.swift Shared/ConfigStore.swift \
+  Shared/AccessibilityPermission.swift Shared/MediaFileClassifier.swift \
+  Shared/MenuCatalog.swift Shared/MenuIconFactory.swift Shared/TemplateContent.swift \
+  SuperRightClick/CoreContracts.swift SuperRightClick/Archive.swift \
+  SuperRightClick/FileOps.swift SuperRightClick/FinderBridge.swift \
+  SuperRightClick/Problem.swift SuperRightClick/Shell.swift \
+  SuperRightClick/UndoCenter.swift SuperRightClick/MediaOps.swift \
+  scripts/test_core.swift
+"$test_dir/test_core" "$@"

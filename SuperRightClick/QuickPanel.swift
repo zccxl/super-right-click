@@ -1,0 +1,3715 @@
+import AppKit
+import QuartzCore
+import QuickLookThumbnailing
+import UniformTypeIdentifiers
+
+// MARK: - 快捷面板总控制器（纯 AppKit + QuartzCore，零 SwiftUI，空闲 0 CPU）
+
+final class QuickPanelController {
+    static let shared = QuickPanelController()
+
+    private(set) var isVisible = false
+    private var panel: QuickPrismPanel?
+    private var generation: UInt64 = 0
+    private var openedAt: TimeInterval = 0
+
+    private var globalMouseMonitor: Any?
+    private var localMouseMonitor: Any?
+    private var workspaceObserver: NSObjectProtocol?
+
+    func toggleFromHotKey() {
+        let now = ProcessInfo.processInfo.systemUptime
+        if isVisible {
+            // 防 ⌥R 按住重复触发或 250ms 内误关
+            if now - openedAt < 0.25 { return }
+            dismiss()
+        } else {
+            HotKeyCenter.shared.markTriggered()
+            show(anchorNearCursor: true)
+        }
+    }
+
+    func showFromMenuBar() {
+        show(anchorNearCursor: true)
+    }
+
+    func show(anchorNearCursor: Bool = true) {
+        StatusBarController.shared.dismissPopover()
+        dismiss()
+
+        generation &+= 1
+        let gen = generation
+        openedAt = ProcessInfo.processInfo.systemUptime
+        isVisible = true
+
+        let config = ConfigStore.load()
+        let undo = UndoCenter.shared.current
+        let initial = QuickPanelContext.loading(
+            generation: gen,
+            config: config,
+            cutPaths: ActionServer.shared.cutPaths,
+            undoTitle: undo?.title, undoID: undo?.id
+        )
+
+        let window = QuickPrismPanel(
+            context: initial,
+            openedAt: openedAt,
+            onDismiss: { [weak self] in self?.dismiss() },
+            onRetryContext: { [weak self] in self?.requestFinderContext(generation: gen) }
+        )
+        panel = window
+        window.positionAndShow(nearCursor: anchorNearCursor)
+        installDismissMonitors()
+
+        // 首帧已在 16ms 内呈现并挂接键盘监听；异步读取访达真实选中项
+        requestFinderContext(generation: gen)
+    }
+
+    private func requestFinderContext(generation gen: UInt64) {
+        ActionServer.shared.readFinderContext(generation: gen) { [weak self] ctx in
+            DispatchQueue.main.async {
+                guard let self, self.isVisible, self.generation == gen, ctx.generation == gen else { return }
+                self.panel?.applyContext(ctx)
+            }
+        }
+    }
+
+    func dismiss() {
+        removeDismissMonitors()
+        isVisible = false
+        guard let window = panel else { return }
+        panel = nil
+        window.teardown()
+        window.orderOut(nil)
+    }
+
+    private func installDismissMonitors() {
+        removeDismissMonitors()
+        globalMouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
+            self?.dismiss()
+        }
+        localMouseMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] event in
+            guard let self, let panel = self.panel else { return event }
+            if event.window !== panel {
+                self.dismiss()
+            }
+            return event
+        }
+        workspaceObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] note in
+            guard let self, self.isVisible else { return }
+            let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+            // 只要切到访达与超右之外的其他 App 就立刻收起面板
+            if let bid = app?.bundleIdentifier,
+               bid != "com.apple.finder",
+               bid != Bundle.main.bundleIdentifier {
+                self.dismiss()
+            }
+        }
+    }
+
+    private func removeDismissMonitors() {
+        if let globalMouseMonitor { NSEvent.removeMonitor(globalMouseMonitor); self.globalMouseMonitor = nil }
+        if let localMouseMonitor { NSEvent.removeMonitor(localMouseMonitor); self.localMouseMonitor = nil }
+        if let workspaceObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(workspaceObserver)
+            self.workspaceObserver = nil
+        }
+    }
+}
+
+// MARK: - 快捷面板主窗口（不让访达失活，立即接收全部物理按键）
+
+private final class QuickPrismPanel: NSPanel {
+    enum Mode: Equatable {
+        case root
+        case search
+        case newFile
+        case pathCopy
+        case folderList(QuickKey) // .s / .c / .g
+        case imageProcess
+        case pdfMerge
+    }
+
+    private enum QueuedInput {
+        case physical(UInt16, Bool, Bool)
+        case action(QuickKey, Bool)
+        case slot(Int)
+    }
+
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { false }
+
+    private let onDismiss: () -> Void
+    private let onRetryContext: () -> Void
+    private let openedAt: TimeInterval
+
+    private var context: QuickPanelContext
+    private var mode: Mode = .root
+    private var highlightedKey: QuickKey = .q
+    private var missedMessage: String?
+    private var queuedInputs: [QueuedInput] = []
+
+    // 二级视图状态
+    private var searchQuery: String = ""
+    private var focusedListIndex: Int = 0
+    private var selectedImagePreset: ImageProcessPreset = .jpg
+    private var imageQuality: Double = 0.85
+    private var imageEstimates: [ImageProcessPreset: [ImageEstimate]] = [:]
+    private var estimateTask: Task<Void, Never>?
+    private var imageRows: [ImageProcessPreset: ChoiceRowView] = [:]
+    private weak var imageQualityLabel: NSTextField?
+    private weak var imageSizeLabel: NSTextField?
+    private weak var imageDeltaLabel: NSTextField?
+    private weak var imageNamesLabel: NSTextField?
+    private weak var focusedPDFRow: NSView?
+    private var pdfItems: [PDFItemInfo] = []
+    private var newFileBaseName: String = "新建Markdown"
+    private var newFileSuffix: String = "md"
+
+    // 视图与图层
+    private var panelWidth: CGFloat = 476
+    private let shadowMargin: CGFloat = 28
+    private let shadowHost = PrismShadowHost(margin: 28, cornerRadius: 24)
+    private let glass = PrismGlassView(cornerRadius: 24)
+    private let edgeRefraction = EdgeRefractionLayer()
+    private let pointerGlow = CAGradientLayer()
+    private let lightPathView = LightPathOverlay()
+    private let bodyHost = NSView()
+
+    // 根视图动态引用（用于原地刷新光路与键帽高亮，不重建整棵树）
+    private var keyButtons: [QuickKey: KeyCapView] = [:]
+    private var gridContainer: NSView?
+    private var keyHintLabel: NSTextField?
+    private var thumbFanView: ThumbnailFanView?
+    private var newFileField: IMEAwareTextField?
+    private var newFileHintLabel: NSTextField?
+    private var newFileCreateBtn: PrismButton?
+    private var mouseTracker: NSTrackingArea?
+    private var activeThumbRequests: [QLThumbnailGenerator.Request] = []
+    private var showHiddenCached: Bool = QuickPrismPanel.readShowHiddenPref()
+
+    init(context: QuickPanelContext,
+         openedAt: TimeInterval,
+         onDismiss: @escaping () -> Void,
+         onRetryContext: @escaping () -> Void) {
+        self.context = context
+        self.openedAt = openedAt
+        self.onDismiss = onDismiss
+        self.onRetryContext = onRetryContext
+        self.highlightedKey = context.recommendedKey
+        self.selectedImagePreset = context.config.lastChoices.imagePreset
+        self.imageQuality = context.config.lastChoices.imageQuality
+
+        let mouse = NSEvent.mouseLocation
+        let screen = NSScreen.screens.first { NSMouseInRect(mouse, $0.frame, false) } ?? NSScreen.main
+        if let visible = screen?.visibleFrame, visible.width <= 700 {
+            self.panelWidth = 444
+        }
+
+        super.init(contentRect: NSRect(x: 0, y: 0, width: panelWidth + 56, height: 496),
+                   styleMask: [.borderless, .nonactivatingPanel],
+                   backing: .buffered, defer: false)
+
+        level = .popUpMenu
+        collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary, .ignoresCycle]
+        isOpaque = false
+        backgroundColor = .clear
+        hasShadow = false
+        hidesOnDeactivate = false
+        acceptsMouseMovedEvents = true
+
+        glass.accentHue = NSColor(srgbRed: 76 / 255, green: 216 / 255, blue: 255 / 255, alpha: 1)
+        glass.translatesAutoresizingMaskIntoConstraints = false
+        shadowHost.addSubview(glass)
+        contentView = shadowHost
+
+        // 鼠标跟随近边高光
+        pointerGlow.type = .radial
+        pointerGlow.startPoint = CGPoint(x: 0.08, y: 0.92)
+        pointerGlow.endPoint = CGPoint(x: 0.45, y: 0.55)
+        pointerGlow.colors = [
+            NSColor(srgbRed: 111 / 255, green: 238 / 255, blue: 255 / 255, alpha: 0.24).cgColor,
+            NSColor.clear.cgColor,
+        ]
+        glass.contentContainer.layer?.addSublayer(pointerGlow)
+
+        // 顶部棱镜入射分光层
+        edgeRefraction.translatesAutoresizingMaskIntoConstraints = false
+        glass.contentContainer.addSubview(edgeRefraction)
+
+        // 主内容宿主
+        bodyHost.wantsLayer = true
+        bodyHost.translatesAutoresizingMaskIntoConstraints = false
+        glass.contentContainer.addSubview(bodyHost)
+
+        // 导引光路覆盖层（不拦截鼠标）
+        lightPathView.translatesAutoresizingMaskIntoConstraints = false
+        glass.contentContainer.addSubview(lightPathView)
+
+        let m = shadowMargin
+        NSLayoutConstraint.activate([
+            glass.widthAnchor.constraint(equalToConstant: panelWidth),
+            glass.topAnchor.constraint(equalTo: shadowHost.topAnchor, constant: m),
+            glass.bottomAnchor.constraint(equalTo: shadowHost.bottomAnchor, constant: -m),
+            glass.leadingAnchor.constraint(equalTo: shadowHost.leadingAnchor, constant: m),
+            glass.trailingAnchor.constraint(equalTo: shadowHost.trailingAnchor, constant: -m),
+
+            edgeRefraction.topAnchor.constraint(equalTo: glass.contentContainer.topAnchor),
+            edgeRefraction.leadingAnchor.constraint(equalTo: glass.contentContainer.leadingAnchor),
+            edgeRefraction.trailingAnchor.constraint(equalTo: glass.contentContainer.trailingAnchor),
+            edgeRefraction.heightAnchor.constraint(equalToConstant: 96),
+
+            bodyHost.topAnchor.constraint(equalTo: glass.contentContainer.topAnchor),
+            bodyHost.bottomAnchor.constraint(equalTo: glass.contentContainer.bottomAnchor),
+            bodyHost.leadingAnchor.constraint(equalTo: glass.contentContainer.leadingAnchor),
+            bodyHost.trailingAnchor.constraint(equalTo: glass.contentContainer.trailingAnchor),
+
+            lightPathView.topAnchor.constraint(equalTo: glass.contentContainer.topAnchor),
+            lightPathView.bottomAnchor.constraint(equalTo: glass.contentContainer.bottomAnchor),
+            lightPathView.leadingAnchor.constraint(equalTo: glass.contentContainer.leadingAnchor),
+            lightPathView.trailingAnchor.constraint(equalTo: glass.contentContainer.trailingAnchor),
+        ])
+
+        setAccessibilityRole(.popover)
+        setAccessibilityLabel("超右快捷面板")
+
+        rebuildUI()
+        installPointerTracking()
+    }
+
+    func teardown() {
+        estimateTask?.cancel()
+        cancelThumbnails()
+        if let mouseTracker {
+            glass.removeTrackingArea(mouseTracker)
+            self.mouseTracker = nil
+        }
+        keyButtons.removeAll()
+        gridContainer = nil
+        thumbFanView = nil
+        newFileField = nil
+    }
+
+    func positionAndShow(nearCursor: Bool) {
+        shadowHost.layoutSubtreeIfNeeded()
+        let size = shadowHost.fittingSize
+        let cardSize = NSSize(width: panelWidth, height: max(280, size.height - shadowMargin * 2))
+
+        let mouse = NSEvent.mouseLocation
+        let screen = NSScreen.screens.first { NSMouseInRect(mouse, $0.frame, false) } ?? NSScreen.main
+        let visible = (screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)).insetBy(dx: 12, dy: 12)
+
+        var cardX: CGFloat
+        var cardY: CGFloat
+        if nearCursor {
+            // 鼠标尖在面板左外侧 12pt、距上沿约 25pt
+            cardX = mouse.x + 12
+            if cardX + cardSize.width > visible.maxX {
+                cardX = mouse.x - 12 - cardSize.width
+            }
+            cardY = mouse.y + 25 - cardSize.height
+        } else {
+            cardX = visible.midX - cardSize.width / 2
+            cardY = visible.midY - cardSize.height / 2
+        }
+        cardX = max(visible.minX, min(cardX, visible.maxX - cardSize.width))
+        cardY = max(visible.minY, min(cardY, visible.maxY - cardSize.height))
+
+        let fullFrame = NSRect(x: cardX - shadowMargin, y: cardY - shadowMargin,
+                               width: cardSize.width + shadowMargin * 2,
+                               height: cardSize.height + shadowMargin * 2)
+
+        if !PrismStyle.reduceMotion {
+            var startFrame = fullFrame
+            startFrame.origin.y += 4
+            setFrame(startFrame, display: true)
+            alphaValue = 0
+            makeKeyAndOrderFront(nil)
+            NSAnimationContext.runAnimationGroup { ctx in
+                ctx.duration = 0.155
+                ctx.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 0.82, 0.25, 1.0)
+                animator().setFrame(fullFrame, display: true)
+                animator().alphaValue = 1
+            }
+        } else {
+            setFrame(fullFrame, display: true)
+            alphaValue = 0
+            makeKeyAndOrderFront(nil)
+            NSAnimationContext.runAnimationGroup { ctx in
+                ctx.duration = 0.10
+                animator().alphaValue = 1
+            }
+        }
+        DispatchQueue.main.async { [weak self] in
+            self?.updateLightPath()
+        }
+    }
+
+    private func resizeKeepingTop() {
+        shadowHost.layoutSubtreeIfNeeded()
+        let size = shadowHost.fittingSize
+        let cardHeight = max(240, size.height - shadowMargin * 2)
+        let currentCard = frame.insetBy(dx: shadowMargin, dy: shadowMargin)
+        let screen = self.screen ?? NSScreen.main
+        let visible = (screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)).insetBy(dx: 12, dy: 12)
+
+        var newY = currentCard.maxY - cardHeight
+        newY = max(visible.minY, min(newY, visible.maxY - cardHeight))
+        let newCard = NSRect(x: currentCard.minX, y: newY, width: panelWidth, height: cardHeight)
+        setFrame(newCard.insetBy(dx: -shadowMargin, dy: -shadowMargin), display: true)
+        updatePointerGlowFrame()
+        updateLightPath()
+    }
+
+    // MARK: - 异步上下文回填与排队按键重放
+
+    func applyContext(_ ctx: QuickPanelContext) {
+        // 加载期间点下的撤销，必须绑定点击时面板上显示的事务。
+        let shownUndo = (title: context.undoTitle, id: context.undoID)
+        context = ctx
+        if !queuedInputs.isEmpty && !ctx.timedOut {
+            context.undoTitle = shownUndo.title
+            context.undoID = shownUndo.id
+        }
+        selectedImagePreset = ctx.config.lastChoices.imagePreset
+        imageQuality = ctx.config.lastChoices.imageQuality
+        highlightedKey = ctx.recommendedKey
+        missedMessage = nil
+
+        if mode == .root {
+            rebuildUI()
+            loadThumbnailsAsync()
+        }
+
+        // 重放读取上下文期间快速敲下的依赖上下文按键
+        if !ctx.timedOut && !queuedInputs.isEmpty {
+            let pending = queuedInputs
+            queuedInputs.removeAll()
+            for item in pending {
+                guard isVisible else { break }
+                switch item {
+                case .physical(let code, let shift, let option):
+                    handlePhysicalKey(keyCode: code, shift: shift, option: option, command: false)
+                case .action(let key, let shift):
+                    if mode == .root { executeKey(key, shift: shift) }
+                case .slot(let index):
+                    if mode == .root { triggerFolderSlot(index) }
+                }
+            }
+        } else {
+            queuedInputs.removeAll()
+        }
+    }
+
+    // MARK: - 鼠标跟随高光
+
+    private func installPointerTracking() {
+        let area = NSTrackingArea(rect: glass.bounds,
+                                  options: [.mouseMoved, .activeAlways, .inVisibleRect],
+                                  owner: self)
+        glass.addTrackingArea(area)
+        mouseTracker = area
+        updatePointerGlowFrame()
+    }
+
+    private func updatePointerGlowFrame() {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        pointerGlow.frame = glass.contentContainer.bounds
+        pointerGlow.isHidden = PrismStyle.reduceTransparency
+        CATransaction.commit()
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        guard !PrismStyle.reduceTransparency else { return }
+        let pt = glass.contentContainer.convert(event.locationInWindow, from: nil)
+        let b = glass.contentContainer.bounds
+        guard b.width > 1 && b.height > 1 else { return }
+        let nx = min(max(pt.x / b.width, 0), 1)
+        let ny = min(max(pt.y / b.height, 0), 1)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        pointerGlow.startPoint = CGPoint(x: nx, y: ny)
+        pointerGlow.endPoint = CGPoint(x: min(1, nx + 0.36), y: max(0, ny - 0.34))
+        CATransaction.commit()
+    }
+
+    // MARK: - 视图重建路由
+
+    private func rebuildUI() {
+        cancelThumbnails()
+        for sub in bodyHost.subviews { sub.removeFromSuperview() }
+        keyButtons.removeAll()
+        gridContainer = nil
+        keyHintLabel = nil
+        thumbFanView = nil
+        newFileField = nil
+        newFileHintLabel = nil
+        newFileCreateBtn = nil
+
+        let dark = PrismStyle.isDark(glass.effectiveAppearance)
+        edgeRefraction.isSubView = (mode != .root)
+        edgeRefraction.isHidden = PrismStyle.reduceTransparency
+        lightPathView.isHidden = (mode != .root)
+
+        let rootView: NSView
+        switch mode {
+        case .root:
+            rootView = buildRootView(dark: dark)
+        case .search:
+            rootView = buildSearchView(dark: dark)
+        case .newFile:
+            rootView = buildNewFileView(dark: dark)
+        case .pathCopy:
+            rootView = buildPathCopyView(dark: dark)
+        case .folderList(let key):
+            rootView = buildFolderListView(key: key, dark: dark)
+        case .imageProcess:
+            rootView = buildImageProcessView(dark: dark)
+        case .pdfMerge:
+            rootView = buildPDFMergeView(dark: dark)
+        }
+
+        rootView.translatesAutoresizingMaskIntoConstraints = false
+        bodyHost.addSubview(rootView)
+        let sidePad: CGFloat = panelWidth <= 450 ? 12 : 14
+        NSLayoutConstraint.activate([
+            rootView.topAnchor.constraint(equalTo: bodyHost.topAnchor),
+            rootView.bottomAnchor.constraint(equalTo: bodyHost.bottomAnchor, constant: -12),
+            rootView.leadingAnchor.constraint(equalTo: bodyHost.leadingAnchor, constant: sidePad),
+            rootView.trailingAnchor.constraint(equalTo: bodyHost.trailingAnchor, constant: -sidePad),
+        ])
+
+        resizeKeepingTop()
+        if mode == .pdfMerge, let focusedPDFRow {
+            shadowHost.layoutSubtreeIfNeeded()
+            focusedPDFRow.scrollToVisible(focusedPDFRow.bounds)
+        }
+
+        if mode == .newFile, let field = newFileField {
+            makeFirstResponder(field)
+            field.selectStemOnly()
+        } else {
+            makeFirstResponder(self)
+        }
+    }
+
+    // MARK: - S1 根面板
+
+    private func buildRootView(dark: Bool) -> NSView {
+        let container = NSStackView()
+        container.orientation = .vertical
+        container.alignment = .leading
+        container.spacing = 0
+        let contentW = panelWidth - (panelWidth <= 450 ? 24 : 28)
+
+        // 1. 顶部上下文头（76pt）
+        let header = buildHeaderView(dark: dark, width: contentW)
+        container.addArrangedSubview(header)
+
+        // 2. 1-5 目录数字带说明行（24pt）+ 5 格目录带（58pt）
+        let modeHint = buildModeHintRow(dark: dark, width: contentW)
+        container.addArrangedSubview(modeHint)
+
+        let numStrip = buildFolderNumberStrip(dark: dark, width: contentW)
+        container.addArrangedSubview(numStrip)
+        container.setCustomSpacing(11, after: numStrip)
+
+        // 3. 3×5 左手 15 键网格
+        let grid = buildKeyGrid(dark: dark, width: contentW)
+        gridContainer = grid
+        container.addArrangedSubview(grid)
+        container.setCustomSpacing(11, after: grid)
+
+        // 4. 底部状态栏（1pt 分隔线 + 31pt）
+        let footer = buildRootFooter(dark: dark, width: contentW)
+        container.addArrangedSubview(footer)
+
+        return container
+    }
+
+    private func buildHeaderView(dark: Bool, width: CGFloat) -> NSView {
+        let header = NSView()
+        header.translatesAutoresizingMaskIntoConstraints = false
+        header.widthAnchor.constraint(equalToConstant: width).isActive = true
+        header.heightAnchor.constraint(equalToConstant: 76).isActive = true
+
+        let fan = ThumbnailFanView(urls: context.selection, folder: context.workingFolder, isLoading: context.isLoading)
+        fan.translatesAutoresizingMaskIntoConstraints = false
+        thumbFanView = fan
+
+        let titleText: String
+        let sizeText: String?
+        let subtitleText: String
+
+        if context.isLoading {
+            titleText = "正在读取访达选中项…"
+            sizeText = nil
+            subtitleText = "可直接按键，读取完成后立即执行"
+        } else if context.timedOut {
+            titleText = "未能读取访达选中项"
+            sizeText = nil
+            subtitleText = "请检查访达自动化权限，按 R 重试"
+        } else if context.isBlank {
+            titleText = context.workingFolder?.lastPathComponent ?? "桌面"
+            sizeText = nil
+            subtitleText = "在此处新建，或打开常用目录"
+        } else {
+            let count = context.selection.count
+            if context.selectedImages.count == count {
+                titleText = "已选 \(count) 张图片"
+            } else if context.selectedPDFs.count == count {
+                titleText = "已选 \(count) 份 PDF"
+            } else if context.selectedZips.count == count {
+                titleText = "已选 \(count) 个压缩包"
+            } else {
+                titleText = "已选 \(count) 项"
+            }
+            if let bytes = context.totalBytes, bytes > 0 {
+                sizeText = "· \(ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file))"
+            } else {
+                sizeText = nil
+            }
+            subtitleText = context.workingFolder?.lastPathComponent ?? "访达"
+        }
+
+        let titleLabel = NSTextField(labelWithString: titleText)
+        titleLabel.font = .systemFont(ofSize: 17, weight: .semibold)
+        titleLabel.textColor = PrismStyle.ink(dark: dark)
+        titleLabel.lineBreakMode = .byTruncatingMiddle
+        titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
+        let titleRow = NSStackView(views: [titleLabel])
+        titleRow.orientation = .horizontal
+        titleRow.alignment = .firstBaseline
+        titleRow.spacing = 6
+        if let sizeText {
+            let sz = NSTextField(labelWithString: sizeText)
+            sz.font = .systemFont(ofSize: 12, weight: .regular)
+            sz.textColor = PrismStyle.muted(dark: dark)
+            sz.setContentHuggingPriority(.required, for: .horizontal)
+            titleRow.addArrangedSubview(sz)
+        }
+
+        let subRow = NSStackView()
+        subRow.orientation = .horizontal
+        subRow.alignment = .centerY
+        subRow.spacing = 5
+        if !context.isBlank && !context.isLoading && !context.timedOut {
+            let fIcon = NSImageView(image: MenuIconFactory.prismIcon("folder", size: 13, isDark: dark))
+            fIcon.translatesAutoresizingMaskIntoConstraints = false
+            fIcon.widthAnchor.constraint(equalToConstant: 13).isActive = true
+            fIcon.heightAnchor.constraint(equalToConstant: 13).isActive = true
+            subRow.addArrangedSubview(fIcon)
+        }
+        let subLabel = NSTextField(labelWithString: subtitleText)
+        subLabel.font = .systemFont(ofSize: 12)
+        subLabel.textColor = context.timedOut ? PrismStyle.warn(dark: dark) : PrismStyle.muted(dark: dark)
+        subLabel.lineBreakMode = .byTruncatingMiddle
+        subRow.addArrangedSubview(subLabel)
+
+        let textCol = NSStackView(views: [titleRow, subRow])
+        textCol.orientation = .vertical
+        textCol.alignment = .leading
+        textCol.spacing = 3
+        textCol.translatesAutoresizingMaskIntoConstraints = false
+
+        let searchBtn = SearchPillButton(dark: dark) { [weak self] in
+            self?.handlePhysicalKey(keyCode: 49, shift: false, option: false, command: false)
+        }
+        searchBtn.translatesAutoresizingMaskIntoConstraints = false
+
+        header.addSubview(fan)
+        header.addSubview(textCol)
+        header.addSubview(searchBtn)
+
+        NSLayoutConstraint.activate([
+            fan.leadingAnchor.constraint(equalTo: header.leadingAnchor, constant: 4),
+            fan.centerYAnchor.constraint(equalTo: header.centerYAnchor),
+            fan.widthAnchor.constraint(equalToConstant: 67),
+            fan.heightAnchor.constraint(equalToConstant: 44),
+
+            searchBtn.trailingAnchor.constraint(equalTo: header.trailingAnchor, constant: -2),
+            searchBtn.centerYAnchor.constraint(equalTo: header.centerYAnchor),
+            searchBtn.heightAnchor.constraint(equalToConstant: 32),
+
+            textCol.leadingAnchor.constraint(equalTo: fan.trailingAnchor, constant: 12),
+            textCol.trailingAnchor.constraint(lessThanOrEqualTo: searchBtn.leadingAnchor, constant: -8),
+            textCol.centerYAnchor.constraint(equalTo: header.centerYAnchor),
+        ])
+        return header
+    }
+
+    private func buildModeHintRow(dark: Bool, width: CGFloat) -> NSView {
+        let row = NSView()
+        row.translatesAutoresizingMaskIntoConstraints = false
+        row.widthAnchor.constraint(equalToConstant: width).isActive = true
+        row.heightAnchor.constraint(equalToConstant: 24).isActive = true
+
+        let left = NSTextField(labelWithString: context.isBlank ? "打开目录 →" : "移动到 →")
+        left.font = .systemFont(ofSize: 12, weight: .semibold)
+        left.textColor = PrismStyle.ink(dark: dark)
+        left.translatesAutoresizingMaskIntoConstraints = false
+
+        let right = NSTextField(labelWithString: "1、2 最近使用 · 3–5 固定")
+        right.font = .systemFont(ofSize: 11)
+        right.textColor = PrismStyle.dim(dark: dark)
+        right.translatesAutoresizingMaskIntoConstraints = false
+
+        row.addSubview(left)
+        row.addSubview(right)
+        NSLayoutConstraint.activate([
+            left.leadingAnchor.constraint(equalTo: row.leadingAnchor, constant: 3),
+            left.centerYAnchor.constraint(equalTo: row.centerYAnchor, constant: -2),
+            right.trailingAnchor.constraint(equalTo: row.trailingAnchor, constant: -3),
+            right.centerYAnchor.constraint(equalTo: row.centerYAnchor, constant: -2),
+        ])
+        return row
+    }
+
+    private func buildFolderNumberStrip(dark: Bool, width: CGFloat) -> NSView {
+        let strip = NSView()
+        strip.wantsLayer = true
+        strip.layer?.cornerRadius = 14
+        strip.layer?.cornerCurve = .continuous
+        strip.layer?.backgroundColor = PrismStyle.shade(dark: dark).cgColor
+        strip.layer?.borderColor = PrismStyle.line(dark: dark).cgColor
+        strip.layer?.borderWidth = 1
+        strip.translatesAutoresizingMaskIntoConstraints = false
+        strip.widthAnchor.constraint(equalToConstant: width).isActive = true
+        strip.heightAnchor.constraint(equalToConstant: 56).isActive = true
+
+        let slots = context.config.quickPanelFolderSlots()
+        // 第一格稍宽（约 +25%），方便长目录名完整可读
+        let weights: [CGFloat] = [1.28, 0.88, 1.0, 1.0, 0.84]
+        let totalWeight = weights.reduce(0, +)
+        let innerW = width - 8
+        var cursorX: CGFloat = 4
+
+        for (idx, slot) in slots.enumerated() {
+            let slotW = (innerW * weights[idx] / totalWeight).rounded()
+            let cell = FolderSlotView(slot: slot, dark: dark) { [weak self] in
+                self?.triggerFolderSlot(idx)
+            }
+            cell.frame = NSRect(x: cursorX, y: 4, width: slotW, height: 48)
+            strip.addSubview(cell)
+
+            if idx > 0 {
+                let sep = NSView(frame: NSRect(x: cursorX, y: 12.5, width: 1, height: 31))
+                sep.wantsLayer = true
+                sep.layer?.backgroundColor = PrismStyle.line(dark: dark).cgColor
+                strip.addSubview(sep)
+            }
+            cursorX += slotW
+        }
+        return strip
+    }
+
+    private func buildKeyGrid(dark: Bool, width: CGFloat) -> NSView {
+        let gap: CGFloat = panelWidth <= 450 ? 6 : 7
+        let keyH: CGFloat = panelWidth <= 450 ? 66 : 68
+        let keyW = ((width - gap * 4) / 5.0).rounded(.down)
+        let gridH = keyH * 3 + gap * 2
+
+        let grid = NSView()
+        grid.wantsLayer = true
+        grid.translatesAutoresizingMaskIntoConstraints = false
+        grid.widthAnchor.constraint(equalToConstant: width).isActive = true
+        grid.heightAnchor.constraint(equalToConstant: gridH).isActive = true
+
+        for (rIdx, row) in QuickKey.rows.enumerated() {
+            for (cIdx, key) in row.enumerated() {
+                let x = CGFloat(cIdx) * (keyW + gap)
+                // AppKit 坐标自下而上，第 0 排在最顶部
+                let y = CGFloat(2 - rIdx) * (keyH + gap)
+                let iconID = iconID(for: key)
+                let title = shortTitle(for: key)
+                let doubleTapNote = doubleTapBadge(for: key)
+                let reason = unavailableReason(for: key)
+                let isEnabled = (reason == nil)
+                let isActive = isEnabled && (highlightedKey == key)
+
+                let cap = KeyCapView(
+                    key: key,
+                    iconID: iconID,
+                    title: title,
+                    doubleTapNote: doubleTapNote,
+                    enabled: isEnabled,
+                    active: isActive,
+                    dark: dark,
+                    onHover: { [weak self] in self?.focusKey(key) },
+                    onTap: { [weak self] in self?.executeKey(key, shift: NSEvent.modifierFlags.contains(.shift)) }
+                )
+                cap.frame = NSRect(x: x, y: y, width: keyW, height: keyH)
+                cap.setAccessibilityLabel("\(key.rawValue)，\(title)" + (doubleTapNote.map { "，\($0)" } ?? "") + (reason.map { "，不可用：\($0)" } ?? ""))
+                grid.addSubview(cap)
+                keyButtons[key] = cap
+            }
+        }
+        return grid
+    }
+
+    private func buildRootFooter(dark: Bool, width: CGFloat) -> NSView {
+        let wrap = NSView()
+        wrap.translatesAutoresizingMaskIntoConstraints = false
+        wrap.widthAnchor.constraint(equalToConstant: width).isActive = true
+        wrap.heightAnchor.constraint(equalToConstant: 32).isActive = true
+
+        let divider = NSView()
+        divider.wantsLayer = true
+        divider.layer?.backgroundColor = PrismStyle.line(dark: dark).cgColor
+        divider.translatesAutoresizingMaskIntoConstraints = false
+        wrap.addSubview(divider)
+
+        let undoBtn = FooterUndoButton(
+            text: context.undoTitle.map { "撤销\($0)" } ?? "没有可撤销的操作",
+            enabled: context.undoTitle != nil,
+            dark: dark
+        ) { [weak self] in
+            self?.executeKey(.z, shift: false)
+        }
+        undoBtn.translatesAutoresizingMaskIntoConstraints = false
+        wrap.addSubview(undoBtn)
+
+        let hint = NSTextField(labelWithString: footerHintText(for: highlightedKey))
+        hint.font = .systemFont(ofSize: 11.5, weight: .medium)
+        hint.alignment = .right
+        hint.textColor = (missedMessage != nil || unavailableReason(for: highlightedKey) != nil)
+            ? PrismStyle.warn(dark: dark)
+            : PrismStyle.muted(dark: dark)
+        hint.lineBreakMode = .byTruncatingTail
+        hint.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
+        hint.translatesAutoresizingMaskIntoConstraints = false
+        keyHintLabel = hint
+        wrap.addSubview(hint)
+
+        NSLayoutConstraint.activate([
+            divider.topAnchor.constraint(equalTo: wrap.topAnchor),
+            divider.leadingAnchor.constraint(equalTo: wrap.leadingAnchor),
+            divider.trailingAnchor.constraint(equalTo: wrap.trailingAnchor),
+            divider.heightAnchor.constraint(equalToConstant: 1),
+
+            undoBtn.leadingAnchor.constraint(equalTo: wrap.leadingAnchor, constant: 2),
+            undoBtn.centerYAnchor.constraint(equalTo: wrap.centerYAnchor, constant: 4),
+            undoBtn.trailingAnchor.constraint(lessThanOrEqualTo: hint.leadingAnchor, constant: -10),
+
+            hint.trailingAnchor.constraint(equalTo: wrap.trailingAnchor, constant: -2),
+            hint.centerYAnchor.constraint(equalTo: wrap.centerYAnchor, constant: 4),
+        ])
+        return wrap
+    }
+
+    // MARK: - 光路更新（棱镜从左侧入射拐入当前高亮键底边中心）
+
+    private func focusKey(_ key: QuickKey) {
+        guard mode == .root else { return }
+        if highlightedKey == key && missedMessage == nil { return }
+        missedMessage = nil
+        highlightedKey = key
+        let dark = PrismStyle.isDark(glass.effectiveAppearance)
+        for (k, btn) in keyButtons {
+            let enabled = unavailableReason(for: k) == nil
+            btn.setActive(enabled && k == key)
+        }
+        if let hint = keyHintLabel {
+            hint.stringValue = footerHintText(for: key)
+            hint.textColor = unavailableReason(for: key) != nil
+                ? PrismStyle.warn(dark: dark)
+                : PrismStyle.muted(dark: dark)
+        }
+        updateLightPath()
+    }
+
+    private func updateLightPath() {
+        guard mode == .root,
+              let activeBtn = keyButtons[highlightedKey],
+              unavailableReason(for: highlightedKey) == nil,
+              let grid = gridContainer else {
+            lightPathView.clear()
+            return
+        }
+        let btnRectInOverlay = lightPathView.convert(activeBtn.bounds, from: activeBtn)
+        let gridRectInOverlay = lightPathView.convert(grid.bounds, from: grid)
+        let dark = PrismStyle.isDark(glass.effectiveAppearance)
+        let tone = MenuIconFactory.primaryTone(for: iconID(for: highlightedKey))
+        let tint = tone.color(dark: dark)
+
+        glass.accentHue = tone.rayColor
+        lightPathView.update(
+            panelHeight: lightPathView.bounds.height,
+            gridMinX: gridRectInOverlay.minX,
+            targetRect: btnRectInOverlay,
+            tint: tint,
+            dark: dark
+        )
+    }
+
+    // MARK: - 动作元数据与连按副标签
+
+    private func iconID(for key: QuickKey) -> String {
+        switch key {
+        case .q: return "path"
+        case .w: return "new"
+        case .e: return "cursor"
+        case .r: return "rename"
+        case .t: return "term"
+        case .a: return isAllZips ? "unzip" : "zip"
+        case .s: return "move"
+        case .d: return "trash"
+        case .f: return isPDFMode ? "pdf" : "photo"
+        case .g: return "dirs"
+        case .z: return "undo"
+        case .x: return "cut"
+        case .c: return "copyto"
+        case .v: return "paste"
+        case .b: return "eye"
+        }
+    }
+
+    private func shortTitle(for key: QuickKey) -> String {
+        switch key {
+        case .q: return "复制路径"
+        case .w: return "新建文件"
+        case .e: return context.config.primaryApp(category: "editor")?.name ?? "编辑器"
+        case .r: return "批量改名"
+        case .t: return context.config.primaryApp(category: "terminal")?.name ?? "终端"
+        case .a: return isAllZips ? "解压" : "压缩"
+        case .s: return "移动到…"
+        case .d: return "移到废纸篓"
+        case .f: return isPDFMode ? "合并 PDF" : "图片和 PDF"
+        case .g: return "常用目录"
+        case .z: return "撤销上一步"
+        case .x: return "剪切"
+        case .c: return "复制到…"
+        case .v: return "粘贴到此处"
+        case .b: return showHiddenCached ? "隐藏隐形项" : "显示隐藏文件"
+        }
+    }
+
+    /// 融合用户拍板的实用亮点：在支持连按的 5 颗键（Q/S/C/G/F）的键帽上克制展示连按结果
+    private func doubleTapBadge(for key: QuickKey) -> String? {
+        let last = context.config.lastChoices
+        switch key {
+        case .q:
+            let short: String = switch last.pathFormat {
+            case .shell: "终端"
+            case .tilde: "~简写"
+            case .markdown: "MD"
+            case .absolute: "完整"
+            }
+            return "连按→\(short)"
+        case .f:
+            if isPDFMode { return "回车合并" }
+            let short: String = switch last.imagePreset {
+            case .jpg: "JPG"
+            case .png: "PNG"
+            case .heic: "HEIC"
+            case .compressStandard: "压缩"
+            case .compressSmall: "小图"
+            }
+            return "连按→\(short)"
+        case .s:
+            if let f = preferredFolder(for: .s) { return "连按→\(abbreviate(f.name))" }
+            return nil
+        case .c:
+            if let f = preferredFolder(for: .c) { return "连按→\(abbreviate(f.name))" }
+            return nil
+        case .g:
+            if let f = preferredFolder(for: .g) { return "连按→\(abbreviate(f.name))" }
+            return nil
+        default:
+            return nil
+        }
+    }
+
+    private func abbreviate(_ name: String) -> String {
+        if name.count <= 4 { return name }
+        return String(name.prefix(3)) + "…"
+    }
+
+    private func preferredFolder(for key: QuickKey) -> FolderItem? {
+        let last = context.config.lastChoices
+        let savedPath: String? = switch key {
+        case .s: last.moveFolderPath
+        case .c: last.copyFolderPath
+        case .g: last.openFolderPath
+        default: nil
+        }
+        if let item = context.config.folderItem(forPath: savedPath), !item.isMissing {
+            return item
+        }
+        return context.config.orderedFoldersForQuickAccess().first
+    }
+
+    private var isAllImages: Bool {
+        !context.selection.isEmpty && context.selectedImages.count == context.selection.count
+    }
+
+    private var isAllPDFs: Bool {
+        !context.selection.isEmpty && context.selectedPDFs.count == context.selection.count
+    }
+
+    private var isPDFMode: Bool {
+        isAllPDFs && context.selection.count >= 2
+    }
+
+    private var isAllZips: Bool {
+        !context.selection.isEmpty && context.selectedZips.count == context.selection.count
+    }
+
+    private func unavailableReason(for key: QuickKey) -> String? {
+        if context.isLoading { return nil }
+        if context.timedOut {
+            return key == .r ? nil : "请检查访达自动化权限，按 R 重试"
+        }
+        switch key {
+        case .f:
+            if isAllPDFs && context.selection.count < 2 { return "至少选中 2 份 PDF 才能合并" }
+            if !isAllImages && !isPDFMode { return "先选中图片或 PDF" }
+        case .z:
+            if context.undoTitle == nil { return "没有可撤销的操作" }
+        case .v:
+            if context.cutPaths.isEmpty { return "先剪切要粘贴的文件" }
+            if let folder = context.workingFolder {
+                let movable = context.cutPaths.filter {
+                    $0 != folder.path && !folder.path.hasPrefix($0 + "/") &&
+                    ($0 as NSString).deletingLastPathComponent != folder.path
+                }
+                if movable.isEmpty { return "文件已在这里，换个文件夹粘贴" }
+            }
+        case .e:
+            if context.config.primaryApp(category: "editor") == nil { return "没有可用的编辑器，可在设置里开启" }
+        case .t:
+            if context.config.primaryApp(category: "terminal") == nil { return "没有可用的终端，可在设置里开启" }
+        case .r, .a, .s, .d, .x, .c:
+            if context.isBlank { return "先在访达里选中文件" }
+        case .q, .w, .g, .b:
+            break
+        }
+        return nil
+    }
+
+    private func footerHintText(for key: QuickKey) -> String {
+        if let missedMessage { return missedMessage }
+        if let reason = unavailableReason(for: key) { return reason }
+        let last = context.config.lastChoices
+        switch key {
+        case .q:
+            return "连按 Q 两次复制\(last.pathFormat.title)"
+        case .f:
+            if isPDFMode { return "先排好顺序，再按回车合并" }
+            return "连按 F 两次\(last.imagePreset.shortLabel)"
+        case .s:
+            if let f = preferredFolder(for: .s) { return "连按 S 两次移到「\(f.name)」" }
+        case .c:
+            if let f = preferredFolder(for: .c) { return "连按 C 两次复制到「\(f.name)」" }
+        case .g:
+            if let f = preferredFolder(for: .g) { return "连按 G 两次打开「\(f.name)」" }
+        case .d:
+            return "⇧D 彻底删除…"
+        case .v:
+            return "待粘贴 \(context.cutPaths.count) 项"
+        default:
+            break
+        }
+        return "Esc 收起"
+    }
+
+    // MARK: - 根面板执行逻辑
+
+    private func executeKey(_ key: QuickKey, shift: Bool) {
+        if context.isLoading {
+            if queuedInputs.count < 3 { queuedInputs.append(.action(key, shift)) }
+            return
+        }
+        // 超时状态下按 R 重试读取访达上下文
+        if context.timedOut && key == .r {
+            context.isLoading = true
+            context.timedOut = false
+            rebuildUI()
+            onRetryContext()
+            return
+        }
+        if let reason = unavailableReason(for: key) {
+            indicateUnavailable(key: key, reason: reason)
+            return
+        }
+
+        switch key {
+        case .q:
+            enterMode(.pathCopy)
+        case .w:
+            prepareNewFileDefaults()
+            enterMode(.newFile)
+        case .e:
+            guard let app = context.config.primaryApp(category: "editor") else { return }
+            let urls = context.isBlank ? [context.workingFolder].compactMap { $0 } : context.selection
+            onDismiss()
+            ActionServer.shared.perform(ActionInfo(kind: .openIn, payload: app.id, urls: urls))
+        case .r:
+            let urls = context.selection
+            onDismiss()
+            ActionServer.shared.openBatchRename(urls: urls)
+        case .t:
+            guard let app = context.config.primaryApp(category: "terminal"),
+                  let folder = context.workingFolder else { return }
+            onDismiss()
+            ActionServer.shared.perform(ActionInfo(kind: .openIn, payload: app.id, urls: [folder]))
+        case .a:
+            let urls = context.selection
+            let kind: ActionKind = isAllZips ? .extract : .compress
+            onDismiss()
+            ActionServer.shared.perform(ActionInfo(kind: kind, urls: urls))
+        case .s, .c, .g:
+            enterMode(.folderList(key))
+        case .d:
+            let urls = context.selection
+            onDismiss()
+            ActionServer.shared.perform(ActionInfo(kind: shift ? .deleteForever : .trash, urls: urls))
+        case .f:
+            if isPDFMode {
+                preparePDFMerge()
+                enterMode(.pdfMerge)
+            } else {
+                prepareImageProcess()
+                enterMode(.imageProcess)
+            }
+        case .z:
+            onDismiss()
+            ActionServer.shared.performUndo(expectedID: context.undoID) { result in
+                DispatchQueue.main.async {
+                    switch result {
+                    case .success(let msg): HUD.shared.show(Notice(kind: .success, title: msg))
+                    case .failure(let prob): HUD.shared.show(Notice(kind: .failure, title: "没能撤销", detail: prob.reason))
+                    }
+                }
+            }
+        case .x:
+            let urls = context.selection
+            onDismiss()
+            ActionServer.shared.perform(ActionInfo(kind: .cut, urls: urls))
+        case .v:
+            guard let folder = context.workingFolder else { return }
+            onDismiss()
+            ActionServer.shared.perform(ActionInfo(kind: .pasteHere, urls: [folder]))
+        case .b:
+            showHiddenCached.toggle()
+            onDismiss()
+            ActionServer.shared.perform(ActionInfo(kind: .toggleHidden))
+        }
+    }
+
+    private func triggerFolderSlot(_ index: Int) {
+        if context.isLoading {
+            if queuedInputs.count < 3 { queuedInputs.append(.slot(index)) }
+            return
+        }
+        guard !context.timedOut else { return }
+        let slots = context.config.quickPanelFolderSlots()
+        guard slots.indices.contains(index) else { return }
+        let slot = slots[index]
+        guard let folder = slot.folder else {
+            onDismiss()
+            ActionServer.shared.openSettings(pane: "folders")
+            return
+        }
+        if folder.isMissing {
+            indicateUnavailable(key: nil, reason: "「\(folder.name)」未连接，请接入磁盘后再试")
+            return
+        }
+        if context.isBlank {
+            onDismiss()
+            ActionServer.shared.perform(ActionInfo(kind: .openFolder, payload: folder.path))
+        } else {
+            let urls = context.selection
+            onDismiss()
+            ActionServer.shared.perform(ActionInfo(kind: .moveTo, payload: folder.path, urls: urls))
+        }
+    }
+
+    private func indicateUnavailable(key: QuickKey?, reason: String) {
+        missedMessage = reason
+        let dark = PrismStyle.isDark(glass.effectiveAppearance)
+        keyHintLabel?.stringValue = reason
+        keyHintLabel?.textColor = PrismStyle.warn(dark: dark)
+        if let key, let cap = keyButtons[key] {
+            cap.shake()
+        }
+        NSAccessibility.post(element: self, notification: .announcementRequested,
+                             userInfo: [.announcement: reason, .priority: NSAccessibilityPriorityLevel.high.rawValue])
+    }
+
+    private func enterMode(_ next: Mode) {
+        if mode == .imageProcess && next != .imageProcess {
+            estimateTask?.cancel()
+            estimateTask = nil
+            imageRows.removeAll()
+            imageEstimates.removeAll()
+        }
+        mode = next
+        missedMessage = nil
+        switch next {
+        case .pathCopy:
+            let idx = PathCopyFormat.allCases.firstIndex(of: context.config.lastChoices.pathFormat) ?? 0
+            focusedListIndex = idx
+        case .folderList(let key):
+            let folders = context.config.orderedFoldersForQuickAccess(includeMissing: true)
+            let lastPath: String? = key == .s ? context.config.lastChoices.moveFolderPath
+                : key == .c ? context.config.lastChoices.copyFolderPath
+                : context.config.lastChoices.openFolderPath
+            focusedListIndex = folders.firstIndex(where: { $0.path == lastPath }) ?? 0
+        case .imageProcess:
+            focusedListIndex = ImageProcessPreset.allCases.firstIndex(of: selectedImagePreset) ?? 0
+        case .pdfMerge, .search, .newFile, .root:
+            focusedListIndex = 0
+        }
+        rebuildUI()
+    }
+
+    // MARK: - 内联视图 1：W 原位新建（唯一带 NSTextField 的内层，支持中文输入法）
+
+    private func prepareNewFileDefaults() {
+        let enabled = enabledTemplateSuffixes()
+        let first = enabled.first ?? ("md", "新建Markdown")
+        newFileSuffix = first.ext
+        newFileBaseName = first.baseName
+    }
+
+    private func enabledTemplateSuffixes() -> [(ext: String, baseName: String)] {
+        let active = context.config.templates.filter(\.isEnabled)
+        var result: [(String, String)] = []
+        var seen = Set<String>()
+        for tpl in active {
+            let ext = tpl.ext.lowercased()
+            if !seen.contains(ext) {
+                seen.insert(ext)
+                result.append((ext, tpl.baseName))
+            }
+        }
+        if result.isEmpty {
+            return [("md", "新建Markdown"), ("txt", "新建文本文档"), ("xlsx", "新建Excel表格"), ("py", "未命名")]
+        }
+        return Array(result.prefix(6))
+    }
+
+    private func buildNewFileView(dark: Bool) -> NSView {
+        let w = panelWidth - (panelWidth <= 450 ? 24 : 28)
+        let col = NSStackView()
+        col.orientation = .vertical
+        col.alignment = .leading
+        col.spacing = 10
+
+        col.addArrangedSubview(buildSubHeader(title: "新建文件",
+                                              detail: context.workingFolder?.lastPathComponent ?? "当前文件夹",
+                                              iconID: "new", dark: dark, width: w))
+
+        let card = NSView()
+        card.wantsLayer = true
+        card.layer?.cornerRadius = 15
+        card.layer?.cornerCurve = .continuous
+        card.layer?.backgroundColor = PrismStyle.shade(dark: dark).cgColor
+        card.layer?.borderColor = PrismStyle.line(dark: dark).cgColor
+        card.layer?.borderWidth = 1
+        card.translatesAutoresizingMaskIntoConstraints = false
+        card.widthAnchor.constraint(equalToConstant: w).isActive = true
+
+        let label = NSTextField(labelWithString: "文件名")
+        label.font = .systemFont(ofSize: 12)
+        label.textColor = PrismStyle.muted(dark: dark)
+
+        let field = IMEAwareTextField(string: newFileBaseName)
+        field.font = .systemFont(ofSize: 14)
+        field.textColor = PrismStyle.ink(dark: dark)
+        field.backgroundColor = PrismStyle.field(dark: dark)
+        field.isBordered = false
+        field.isBezeled = false
+        field.focusRingType = .none
+        field.wantsLayer = true
+        field.layer?.cornerRadius = 8
+        field.layer?.borderWidth = 1
+        field.layer?.borderColor = PrismStyle.focus(dark: dark).cgColor
+        field.translatesAutoresizingMaskIntoConstraints = false
+        field.heightAnchor.constraint(equalToConstant: 34).isActive = true
+        field.onTextChange = { [weak self] text in
+            self?.handleNewFileNameChanged(text)
+        }
+        field.onReturn = { [weak self] in
+            self?.submitNewFile()
+        }
+        field.onEscape = { [weak self] in
+            self?.enterMode(.root)
+        }
+        field.onTab = { [weak self] in
+            self?.cycleNewFileSuffix()
+        }
+        newFileField = field
+
+        // 模板后缀分段条
+        let segWrap = NSView()
+        segWrap.wantsLayer = true
+        segWrap.layer?.cornerRadius = 10
+        segWrap.layer?.backgroundColor = PrismStyle.shade(dark: dark).cgColor
+        segWrap.layer?.borderColor = PrismStyle.line(dark: dark).cgColor
+        segWrap.layer?.borderWidth = 1
+
+        let segRow = NSStackView()
+        segRow.orientation = .horizontal
+        segRow.distribution = .fillEqually
+        segRow.spacing = 3
+        segRow.translatesAutoresizingMaskIntoConstraints = false
+        for tpl in enabledTemplateSuffixes() {
+            let active = tpl.ext == newFileSuffix
+            let btn = SegmentChipButton(title: ".\(tpl.ext)", active: active, dark: dark) { [weak self] in
+                guard let self else { return }
+                self.newFileSuffix = tpl.ext
+                let raw = self.newFileField?.stringValue ?? self.newFileBaseName
+                let stem = self.stripKnownSuffix(raw)
+                self.newFileBaseName = stem.isEmpty ? tpl.baseName : stem
+                self.rebuildUI()
+            }
+            segRow.addArrangedSubview(btn)
+        }
+        segWrap.addSubview(segRow)
+        segWrap.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            segWrap.heightAnchor.constraint(equalToConstant: 32),
+            segRow.topAnchor.constraint(equalTo: segWrap.topAnchor, constant: 3),
+            segRow.bottomAnchor.constraint(equalTo: segWrap.bottomAnchor, constant: -3),
+            segRow.leadingAnchor.constraint(equalTo: segWrap.leadingAnchor, constant: 3),
+            segRow.trailingAnchor.constraint(equalTo: segWrap.trailingAnchor, constant: -3),
+        ])
+
+        let cardStack = NSStackView(views: [label, field, segWrap])
+        cardStack.orientation = .vertical
+        cardStack.alignment = .leading
+        cardStack.spacing = 10
+        cardStack.translatesAutoresizingMaskIntoConstraints = false
+        card.addSubview(cardStack)
+        NSLayoutConstraint.activate([
+            field.widthAnchor.constraint(equalTo: cardStack.widthAnchor),
+            segWrap.widthAnchor.constraint(equalTo: cardStack.widthAnchor),
+            cardStack.topAnchor.constraint(equalTo: card.topAnchor, constant: 14),
+            cardStack.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -14),
+            cardStack.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 14),
+            cardStack.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -14),
+        ])
+        col.addArrangedSubview(card)
+
+        // 底栏：实时重名预览 + 创建按钮
+        let foot = NSView()
+        foot.translatesAutoresizingMaskIntoConstraints = false
+        foot.widthAnchor.constraint(equalToConstant: w).isActive = true
+        foot.heightAnchor.constraint(equalToConstant: 34).isActive = true
+
+        let info = evaluateNewFileOutput(raw: newFileBaseName)
+        let hint = NSTextField(labelWithString: info.hint)
+        hint.font = .systemFont(ofSize: 12)
+        hint.textColor = info.isValid ? PrismStyle.muted(dark: dark) : PrismStyle.warn(dark: dark)
+        hint.lineBreakMode = .byTruncatingMiddle
+        hint.translatesAutoresizingMaskIntoConstraints = false
+        newFileHintLabel = hint
+
+        let btn = PrismButton(title: "新建文件 ↩", style: .primary, target: self, action: #selector(createFileButtonTapped))
+        btn.isEnabled = info.isValid
+        btn.updateAppearance()
+        btn.translatesAutoresizingMaskIntoConstraints = false
+        newFileCreateBtn = btn
+
+        foot.addSubview(hint)
+        foot.addSubview(btn)
+        NSLayoutConstraint.activate([
+            btn.trailingAnchor.constraint(equalTo: foot.trailingAnchor),
+            btn.centerYAnchor.constraint(equalTo: foot.centerYAnchor),
+            btn.heightAnchor.constraint(equalToConstant: 30),
+
+            hint.leadingAnchor.constraint(equalTo: foot.leadingAnchor, constant: 4),
+            hint.trailingAnchor.constraint(lessThanOrEqualTo: btn.leadingAnchor, constant: -10),
+            hint.centerYAnchor.constraint(equalTo: foot.centerYAnchor),
+        ])
+        col.addArrangedSubview(foot)
+        return col
+    }
+
+    private func handleNewFileNameChanged(_ text: String) {
+        newFileBaseName = text
+        let typedExt = (text as NSString).pathExtension.lowercased()
+        let known = enabledTemplateSuffixes().map(\.ext)
+        if !typedExt.isEmpty && known.contains(typedExt) && typedExt != newFileSuffix {
+            newFileSuffix = typedExt
+        }
+        let info = evaluateNewFileOutput(raw: text)
+        let dark = PrismStyle.isDark(glass.effectiveAppearance)
+        newFileHintLabel?.stringValue = info.hint
+        newFileHintLabel?.textColor = info.isValid ? PrismStyle.muted(dark: dark) : PrismStyle.warn(dark: dark)
+        newFileCreateBtn?.isEnabled = info.isValid
+        newFileCreateBtn?.updateAppearance()
+    }
+
+    private func cycleNewFileSuffix() {
+        let list = enabledTemplateSuffixes()
+        guard let idx = list.firstIndex(where: { $0.ext == newFileSuffix }) else { return }
+        let next = list[(idx + 1) % list.count]
+        newFileSuffix = next.ext
+        let raw = newFileField?.stringValue ?? newFileBaseName
+        let stem = stripKnownSuffix(raw)
+        if list.contains(where: { $0.baseName == stem }) {
+            newFileBaseName = next.baseName
+        } else {
+            newFileBaseName = stem
+        }
+        rebuildUI()
+    }
+
+    private func stripKnownSuffix(_ name: String) -> String {
+        let ext = (name as NSString).pathExtension.lowercased()
+        let known = enabledTemplateSuffixes().map(\.ext)
+        if !ext.isEmpty && known.contains(ext) {
+            return String(name.dropLast(ext.count + 1))
+        }
+        return name
+    }
+
+    private func evaluateNewFileOutput(raw: String) -> (isValid: Bool, finalName: String, hint: String) {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            return (false, "", "输入文件名")
+        }
+        if trimmed == "." || trimmed == ".." || trimmed.contains("/") || trimmed.contains(":") {
+            return (false, "", "文件名不能包含 / 或 :")
+        }
+        let hasExt = !(trimmed as NSString).pathExtension.isEmpty
+        let desired = hasExt ? trimmed : "\(trimmed).\(newFileSuffix)"
+        let unique = uniqueFilename(desired, in: context.workingFolder)
+        let hint = unique != desired ? "已重名，将新建 \(unique)" : "将新建 \(unique)"
+        return (true, desired, hint)
+    }
+
+    private func uniqueFilename(_ desired: String, in folder: URL?) -> String {
+        guard let folder else { return desired }
+        let fm = FileManager.default
+        if !fm.fileExists(atPath: folder.appendingPathComponent(desired).path) { return desired }
+        let ext = (desired as NSString).pathExtension
+        let stem = ext.isEmpty ? desired : String(desired.dropLast(ext.count + 1))
+        for n in 2...999 {
+            let candidate = ext.isEmpty ? "\(stem) \(n)" : "\(stem) \(n).\(ext)"
+            if !fm.fileExists(atPath: folder.appendingPathComponent(candidate).path) {
+                return candidate
+            }
+        }
+        return desired
+    }
+
+    @objc private func createFileButtonTapped() {
+        submitNewFile()
+    }
+
+    private func submitNewFile() {
+        let raw = newFileField?.stringValue ?? newFileBaseName
+        let info = evaluateNewFileOutput(raw: raw)
+        guard info.isValid, let folder = context.workingFolder else {
+            newFileField?.shake()
+            return
+        }
+        onDismiss()
+        ActionServer.shared.perform(ActionInfo(kind: .newFileNamed, payload: info.finalName, urls: [folder]))
+    }
+
+    // MARK: - 内联视图 2：Q 复制路径
+
+    private func buildPathCopyView(dark: Bool) -> NSView {
+        let w = panelWidth - (panelWidth <= 450 ? 24 : 28)
+        let col = NSStackView()
+        col.orientation = .vertical
+        col.alignment = .leading
+        col.spacing = 10
+
+        let detail = context.isBlank ? "当前文件夹" : "已选 \(context.selection.count) 项"
+        col.addArrangedSubview(buildSubHeader(title: "复制路径", detail: detail, iconID: "path", dark: dark, width: w))
+
+        let sample = context.selection.first ?? context.workingFolder ?? FileManager.default.homeDirectoryForCurrentUser
+        let lastFmt = context.config.lastChoices.pathFormat
+
+        let rows: [NSView] = PathCopyFormat.allCases.enumerated().map { idx, fmt in
+            let preview = fmt.format(sample)
+            let badge = fmt == lastFmt ? "上次 Q" : nil
+            return ChoiceRowView(
+                number: idx + 1,
+                title: fmt.title,
+                detail: preview,
+                trailingText: badge,
+                trailingWarn: false,
+                checked: false,
+                focused: idx == focusedListIndex,
+                disabled: false,
+                dark: dark
+            ) { [weak self] in
+                self?.executePathCopy(fmt)
+            }
+        }
+        col.addArrangedSubview(wrapListStack(rows, width: w, dark: dark))
+        col.addArrangedSubview(buildSubFooter(left: "再按一次 Q，和上次一样", right: "↑↓ 选择 · ↩ 确定", dark: dark, width: w))
+        return col
+    }
+
+    private func executePathCopy(_ format: PathCopyFormat) {
+        let targets = context.isBlank ? [context.workingFolder].compactMap { $0 } : context.selection
+        guard !targets.isEmpty else { return }
+        ActionServer.shared.recordLastPathFormat(format)
+        onDismiss()
+        ActionServer.shared.perform(ActionInfo(kind: .copyPathFormatted, payload: format.rawValue, urls: targets))
+    }
+
+    // MARK: - 内联视图 3：S / C / G 目录选择列表
+
+    private func buildFolderListView(key: QuickKey, dark: Bool) -> NSView {
+        let w = panelWidth - (panelWidth <= 450 ? 24 : 28)
+        let col = NSStackView()
+        col.orientation = .vertical
+        col.alignment = .leading
+        col.spacing = 10
+
+        let title: String = key == .s ? "移动到" : key == .c ? "复制到" : "打开常用目录"
+        let detail = key == .g ? "选择要打开的文件夹" : "已选 \(context.selection.count) 项"
+        col.addArrangedSubview(buildSubHeader(title: title, detail: detail, iconID: iconID(for: key), dark: dark, width: w))
+
+        let folders = context.config.orderedFoldersForQuickAccess(includeMissing: true)
+        let lastPath: String? = key == .s ? context.config.lastChoices.moveFolderPath
+            : key == .c ? context.config.lastChoices.copyFolderPath
+            : context.config.lastChoices.openFolderPath
+
+        if folders.isEmpty {
+            col.addArrangedSubview(buildEmptyBox(title: "还没有常用目录", subtitle: "前往「设置 → 常用目录」添加文件夹", dark: dark, width: w))
+        } else {
+            let rows: [NSView] = folders.prefix(9).enumerated().map { idx, folder in
+                let isMissing = folder.isMissing
+                let trailing = isMissing ? "未连接" : (folder.path == lastPath ? "上次 \(key.rawValue)" : nil)
+                let shortPath = folder.path.replacingOccurrences(of: FileManager.default.homeDirectoryForCurrentUser.path, with: "~")
+                return ChoiceRowView(
+                    number: idx + 1,
+                    title: folder.name,
+                    detail: shortPath,
+                    trailingText: trailing,
+                    trailingWarn: isMissing,
+                    checked: false,
+                    focused: idx == focusedListIndex,
+                    disabled: isMissing,
+                    dark: dark
+                ) { [weak self] in
+                    self?.executeFolderAction(key: key, folder: folder)
+                }
+            }
+            col.addArrangedSubview(wrapListStack(rows, width: w, dark: dark))
+        }
+
+        col.addArrangedSubview(buildSubFooter(left: "再按一次 \(key.rawValue)，和上次一样", right: "↑↓ 选择 · ↩ 确定", dark: dark, width: w))
+        return col
+    }
+
+    private func executeFolderAction(key: QuickKey, folder: FolderItem) {
+        if folder.isMissing {
+            NSSound.beep()
+            return
+        }
+        let kind: ActionKind
+        let urls: [URL]
+        switch key {
+        case .s:
+            kind = .moveTo; urls = context.selection
+        case .c:
+            kind = .copyTo; urls = context.selection
+        default:
+            kind = .openFolder; urls = []
+        }
+        onDismiss()
+        ActionServer.shared.perform(ActionInfo(kind: kind, payload: folder.path, urls: urls))
+    }
+
+    // MARK: - 内联视图 4：F 图片处理（含实时体积估算与质量滑块）
+
+    private func prepareImageProcess() {
+        selectedImagePreset = context.config.lastChoices.imagePreset
+        imageQuality = context.config.lastChoices.imageQuality
+        imageEstimates.removeAll()
+        refreshImageEstimates()
+    }
+
+    private func refreshImageEstimates(debounce: Bool = false) {
+        estimateTask?.cancel()
+        let images = context.selectedImages
+        let quality = imageQuality
+        let hasPNG = imageEstimates[.png] != nil
+        let presets = ImageProcessPreset.allCases.filter { !hasPNG || $0.supportsQuality }
+        estimateTask = Task { @MainActor [weak self] in
+            if debounce { try? await Task.sleep(nanoseconds: 130_000_000) }
+            guard !Task.isCancelled else { return }
+            let work = Task.detached(priority: .userInitiated) {
+                MediaOps.estimates(images, presets: presets, quality: quality)
+            }
+            let values = await withTaskCancellationHandler {
+                await work.value
+            } onCancel: {
+                work.cancel()
+            }
+            guard !Task.isCancelled, let self, self.mode == .imageProcess else { return }
+            self.imageEstimates.merge(values) { _, fresh in fresh }
+            self.updateImageLabels()
+        }
+    }
+
+    private func updateImageLabels() {
+        for (preset, row) in imageRows {
+            let estimate = fallbackImageEstimate(for: preset)
+            let size = ByteCountFormatter.string(fromByteCount: estimate.totalBytes, countStyle: .file)
+            let prefix = preset == context.config.lastChoices.imagePreset ? "上次 F · " : ""
+            row.updateEstimate(detail: estimate.firstOut, trailing: "\(prefix)约 \(size)")
+        }
+        let estimate = fallbackImageEstimate(for: selectedImagePreset)
+        let before = ByteCountFormatter.string(fromByteCount: estimate.originalBytes, countStyle: .file)
+        let after = ByteCountFormatter.string(fromByteCount: estimate.totalBytes, countStyle: .file)
+        let difference = estimate.originalBytes - estimate.totalBytes
+        let delta = ByteCountFormatter.string(fromByteCount: abs(difference), countStyle: .file)
+        let dark = PrismStyle.isDark(glass.effectiveAppearance)
+        imageSizeLabel?.stringValue = "\(before) → 约 \(after)"
+        imageDeltaLabel?.stringValue = difference >= 0 ? "省下 \(delta)" : "增加 \(delta)"
+        imageDeltaLabel?.textColor = difference >= 0 ? PrismStyle.green(dark: dark) : PrismStyle.muted(dark: dark)
+        imageNamesLabel?.stringValue = estimate.allNames
+    }
+
+    private func fallbackImageEstimate(for preset: ImageProcessPreset) -> (totalBytes: Int64, originalBytes: Int64, firstOut: String, allNames: String) {
+        let origBytes = context.totalBytes ?? 0
+        if let real = imageEstimates[preset], let first = real.first {
+            let total = real.reduce(0) { $0 + $1.estimatedBytes }
+            if total > 0 {
+                let orig = real.reduce(0) { $0 + $1.originalBytes }
+                return (total, max(orig, origBytes), first.outputName, real.map(\.outputName).joined(separator: "、"))
+            }
+        }
+        let ratio: Double = switch preset {
+        case .jpg: 0.42 * (imageQuality / 0.85)
+        case .png: 1.55
+        case .heic: 0.34 * (imageQuality / 0.85)
+        case .compressStandard: 0.56 * (imageQuality / 0.85)
+        case .compressSmall: 0.30 * (imageQuality / 0.85)
+        }
+        let est = Int64(Double(origBytes) * max(0.12, ratio))
+        let names = context.selection.prefix(3).map { url -> String in
+            let base = url.deletingPathExtension().lastPathComponent
+            if let ext = preset.targetExtension { return "\(base).\(ext)" }
+            return url.lastPathComponent
+        }
+        return (est, origBytes, names.first ?? "", names.joined(separator: "、"))
+    }
+
+    private func buildImageProcessView(dark: Bool) -> NSView {
+        let w = panelWidth - (panelWidth <= 450 ? 24 : 28)
+        let col = NSStackView()
+        col.orientation = .vertical
+        col.alignment = .leading
+        col.spacing = 10
+
+        col.addArrangedSubview(buildSubHeader(
+            title: "图片处理",
+            detail: "\(context.selectedImages.count) 张图片，保存在同一文件夹，保留原图",
+            iconID: "photo",
+            dark: dark,
+            width: w
+        ))
+
+        let lastPreset = context.config.lastChoices.imagePreset
+        let rows: [NSView] = ImageProcessPreset.allCases.enumerated().map { idx, preset in
+            let est = fallbackImageEstimate(for: preset)
+            let estStr = est.totalBytes > 0 ? "约 \(ByteCountFormatter.string(fromByteCount: est.totalBytes, countStyle: .file))" : nil
+            let tag = [preset == lastPreset ? "上次 F" : nil, estStr].compactMap { $0 }.joined(separator: " · ")
+            let row = ChoiceRowView(
+                number: idx + 1,
+                title: preset.title,
+                detail: est.firstOut,
+                trailingText: tag.isEmpty ? "估算中…" : tag,
+                trailingWarn: false,
+                checked: preset == selectedImagePreset,
+                focused: idx == focusedListIndex,
+                disabled: false,
+                dark: dark
+            ) { [weak self] in
+                guard let self else { return }
+                self.selectedImagePreset = preset
+                self.focusedListIndex = idx
+                self.rebuildUI()
+            }
+            imageRows[preset] = row
+            return row
+        }
+        col.addArrangedSubview(wrapListStack(rows, width: w, dark: dark))
+
+        // 预估卡片 + 质量滑块 + 执行按钮
+        let currentEst = fallbackImageEstimate(for: selectedImagePreset)
+        let previewCard = NSView()
+        previewCard.wantsLayer = true
+        previewCard.layer?.cornerRadius = 13
+        previewCard.layer?.cornerCurve = .continuous
+        previewCard.layer?.backgroundColor = PrismStyle.shade(dark: dark).cgColor
+        previewCard.layer?.borderColor = PrismStyle.line(dark: dark).cgColor
+        previewCard.layer?.borderWidth = 1
+        previewCard.translatesAutoresizingMaskIntoConstraints = false
+        previewCard.widthAnchor.constraint(equalToConstant: w).isActive = true
+
+        let beforeStr = ByteCountFormatter.string(fromByteCount: currentEst.originalBytes, countStyle: .file)
+        let afterStr = ByteCountFormatter.string(fromByteCount: currentEst.totalBytes, countStyle: .file)
+        let saved = currentEst.originalBytes - currentEst.totalBytes
+
+        let sizeSummary = NSTextField(labelWithString: "\(beforeStr) → 约 \(afterStr)")
+        sizeSummary.font = PrismStyle.roundedFont(size: 15.5, weight: .semibold)
+        sizeSummary.textColor = PrismStyle.ink(dark: dark)
+
+        let deltaLabel = NSTextField(labelWithString: saved >= 0
+            ? "省下 \(ByteCountFormatter.string(fromByteCount: saved, countStyle: .file))"
+            : "增加 \(ByteCountFormatter.string(fromByteCount: -saved, countStyle: .file))")
+        deltaLabel.font = .systemFont(ofSize: 12, weight: .medium)
+        deltaLabel.textColor = saved >= 0 ? PrismStyle.green(dark: dark) : PrismStyle.muted(dark: dark)
+        deltaLabel.setContentHuggingPriority(.required, for: .horizontal)
+
+        let topRow = NSStackView(views: [sizeSummary, NSView(), deltaLabel])
+        topRow.orientation = .horizontal
+        topRow.alignment = .centerY
+
+        let namesLabel = NSTextField(labelWithString: currentEst.allNames)
+        namesLabel.font = .systemFont(ofSize: 11)
+        namesLabel.textColor = PrismStyle.dim(dark: dark)
+        namesLabel.lineBreakMode = .byTruncatingTail
+
+        let sep = NSView()
+        sep.wantsLayer = true
+        sep.layer?.backgroundColor = PrismStyle.line(dark: dark).cgColor
+        sep.translatesAutoresizingMaskIntoConstraints = false
+        sep.heightAnchor.constraint(equalToConstant: 1).isActive = true
+
+        let qLabel = NSTextField(labelWithString: "质量")
+        qLabel.font = .systemFont(ofSize: 12)
+        qLabel.textColor = PrismStyle.muted(dark: dark)
+
+        let slider = NSSlider(value: imageQuality * 100, minValue: 30, maxValue: 100,
+                              target: self, action: #selector(qualitySliderChanged(_:)))
+        slider.isEnabled = selectedImagePreset.supportsQuality
+        slider.controlSize = .small
+        slider.translatesAutoresizingMaskIntoConstraints = false
+        slider.widthAnchor.constraint(equalToConstant: 110).isActive = true
+
+        let qVal = NSTextField(labelWithString: selectedImagePreset.supportsQuality ? "\(Int((imageQuality * 100).rounded()))%" : "无损")
+        qVal.font = PrismStyle.roundedFont(size: 12, weight: .medium)
+        qVal.textColor = PrismStyle.muted(dark: dark)
+        qVal.setContentHuggingPriority(.required, for: .horizontal)
+
+        imageQualityLabel = qVal
+        imageSizeLabel = sizeSummary
+        imageDeltaLabel = deltaLabel
+        imageNamesLabel = namesLabel
+
+        let runTitle = selectedImagePreset == .compressStandard || selectedImagePreset == .compressSmall
+            ? "压缩图片 ↩" : "\(selectedImagePreset.shortLabel) ↩"
+        let runBtn = PrismButton(title: runTitle, style: .primary, target: self, action: #selector(runImageConvertTapped))
+
+        let bottomRow = NSStackView(views: [qLabel, slider, qVal, NSView(), runBtn])
+        bottomRow.orientation = .horizontal
+        bottomRow.alignment = .centerY
+        bottomRow.spacing = 8
+
+        let cardStack = NSStackView(views: [topRow, namesLabel, sep, bottomRow])
+        cardStack.orientation = .vertical
+        cardStack.alignment = .leading
+        cardStack.spacing = 7
+        cardStack.translatesAutoresizingMaskIntoConstraints = false
+        previewCard.addSubview(cardStack)
+        NSLayoutConstraint.activate([
+            topRow.widthAnchor.constraint(equalTo: cardStack.widthAnchor),
+            namesLabel.widthAnchor.constraint(equalTo: cardStack.widthAnchor),
+            sep.widthAnchor.constraint(equalTo: cardStack.widthAnchor),
+            bottomRow.widthAnchor.constraint(equalTo: cardStack.widthAnchor),
+            cardStack.topAnchor.constraint(equalTo: previewCard.topAnchor, constant: 12),
+            cardStack.bottomAnchor.constraint(equalTo: previewCard.bottomAnchor, constant: -12),
+            cardStack.leadingAnchor.constraint(equalTo: previewCard.leadingAnchor, constant: 14),
+            cardStack.trailingAnchor.constraint(equalTo: previewCard.trailingAnchor, constant: -14),
+        ])
+        col.addArrangedSubview(previewCard)
+
+        col.addArrangedSubview(buildSubFooter(
+            left: "数字键 1–5 直接处理",
+            right: "F 沿用上次的 \(lastPreset.shortLabel)",
+            dark: dark,
+            width: w
+        ))
+        return col
+    }
+
+    @objc private func qualitySliderChanged(_ sender: NSSlider) {
+        imageQuality = max(0.30, min(1.0, sender.doubleValue / 100.0))
+        imageQualityLabel?.stringValue = "\(Int((imageQuality * 100).rounded()))%"
+        imageSizeLabel?.stringValue = "正在更新估算…"
+        imageDeltaLabel?.stringValue = ""
+        refreshImageEstimates(debounce: true)
+    }
+
+    @objc private func runImageConvertTapped() {
+        executeImageProcess(preset: selectedImagePreset, quality: imageQuality)
+    }
+
+    private func executeImageProcess(preset: ImageProcessPreset, quality: Double) {
+        let images = context.selectedImages
+        guard !images.isEmpty else { return }
+        let req = ImageConvertRequest(preset: preset, quality: quality)
+        onDismiss()
+        ActionServer.shared.perform(ActionInfo(kind: .convertImages, payload: req.encodedPayload(), urls: images))
+    }
+
+    // MARK: - 内联视图 5：F 合并 PDF（支持拖拽与 ⌥↑↓ 换序）
+
+    private func preparePDFMerge() {
+        let urls = context.selectedPDFs
+        pdfItems = urls.map { url in
+            let sz = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
+            return PDFItemInfo(url: url, pageCount: 0, fileSize: Int64(sz), isLocked: false)
+        }
+        ActionServer.shared.inspectPDFs(urls) { [weak self] infos in
+            DispatchQueue.main.async {
+                guard let self, self.mode == .pdfMerge, !infos.isEmpty else { return }
+                let byURL = Dictionary(infos.map { ($0.url, $0) }, uniquingKeysWith: { first, _ in first })
+                self.pdfItems = self.pdfItems.map { byURL[$0.url] ?? $0 }
+                self.rebuildUI()
+            }
+        }
+    }
+
+    private func buildPDFMergeView(dark: Bool) -> NSView {
+        let w = panelWidth - (panelWidth <= 450 ? 24 : 28)
+        let col = NSStackView()
+        col.orientation = .vertical
+        col.alignment = .leading
+        col.spacing = 10
+
+        col.addArrangedSubview(buildSubHeader(title: "合并为一份 PDF",
+                                              detail: "按顺序合成 1 份，原文件保留",
+                                              iconID: "pdf", dark: dark, width: w))
+
+        let rows: [NSView] = pdfItems.enumerated().map { idx, info in
+            PDFOrderRowView(
+                index: idx,
+                total: pdfItems.count,
+                info: info,
+                focused: idx == focusedListIndex,
+                dark: dark,
+                onSelect: { [weak self] in
+                    self?.focusedListIndex = idx
+                    self?.rebuildUI()
+                },
+                onMove: { [weak self] delta in
+                    self?.reorderPDF(from: idx, to: idx + delta)
+                },
+                onDragReorder: { [weak self] toIdx in
+                    self?.reorderPDF(from: idx, to: toIdx)
+                }
+            )
+        }
+        let list = wrapListStack(rows, width: w, dark: dark)
+        let scroll = NSScrollView()
+        scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
+        scroll.scrollerStyle = .overlay
+        scroll.drawsBackground = false
+        scroll.translatesAutoresizingMaskIntoConstraints = false
+        let listHeight = list.fittingSize.height
+        let visibleHeight = (screen ?? NSScreen.main)?.visibleFrame.height ?? 740
+        let viewport = min(listHeight, max(58, visibleHeight - 280))
+        list.frame = NSRect(x: 0, y: 0, width: w, height: listHeight)
+        list.translatesAutoresizingMaskIntoConstraints = true
+        scroll.documentView = list
+        NSLayoutConstraint.activate([
+            scroll.widthAnchor.constraint(equalToConstant: w),
+            scroll.heightAnchor.constraint(equalToConstant: viewport)
+        ])
+        if rows.indices.contains(focusedListIndex) { focusedPDFRow = rows[focusedListIndex] }
+        col.addArrangedSubview(scroll)
+        col.addArrangedSubview(buildSubFooter(left: "拖动或点箭头换序", right: "↑↓ 选择 · ⌥↑↓ 换序", dark: dark, width: w))
+
+        let totalPages = pdfItems.reduce(0) { $0 + $1.pageCount }
+        let hasLocked = pdfItems.contains(where: \.isLocked)
+        let firstStem = pdfItems.first.map { BatchRenamePlan.splitFileName(for: $0.url).base } ?? "合并"
+        let outName = uniqueFilename("\(firstStem)-合并.pdf", in: pdfItems.first?.url.deletingLastPathComponent())
+
+        let card = NSView()
+        card.wantsLayer = true
+        card.layer?.cornerRadius = 13
+        card.layer?.cornerCurve = .continuous
+        card.layer?.backgroundColor = PrismStyle.shade(dark: dark).cgColor
+        card.layer?.borderColor = PrismStyle.line(dark: dark).cgColor
+        card.layer?.borderWidth = 1
+        card.translatesAutoresizingMaskIntoConstraints = false
+        card.widthAnchor.constraint(equalToConstant: w).isActive = true
+
+        let meta = NSTextField(labelWithString: hasLocked
+            ? "含密码保护文件，请先在「预览」中解锁另存"
+            : (totalPages > 0 ? "合并后 · 共 \(totalPages) 页" : "合并后 · 共 \(pdfItems.count) 份 PDF"))
+        meta.font = .systemFont(ofSize: 12)
+        meta.textColor = hasLocked ? PrismStyle.warn(dark: dark) : PrismStyle.muted(dark: dark)
+
+        let nameField = NSTextField(labelWithString: outName)
+        nameField.font = .systemFont(ofSize: 13.5, weight: .semibold)
+        nameField.textColor = PrismStyle.ink(dark: dark)
+        nameField.lineBreakMode = .byTruncatingMiddle
+        nameField.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
+        let mergeBtn = PrismButton(title: "合并 PDF ↩", style: .primary, target: self, action: #selector(mergePDFsTapped))
+        mergeBtn.isEnabled = pdfItems.count >= 2 && !hasLocked
+        mergeBtn.updateAppearance()
+        mergeBtn.setContentHuggingPriority(.required, for: .horizontal)
+
+        let bottomRow = NSStackView(views: [nameField, mergeBtn])
+        bottomRow.orientation = .horizontal
+        bottomRow.alignment = .centerY
+        bottomRow.spacing = 10
+
+        let stack = NSStackView(views: [meta, bottomRow])
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 6
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        card.addSubview(stack)
+        NSLayoutConstraint.activate([
+            bottomRow.widthAnchor.constraint(equalTo: stack.widthAnchor),
+            stack.topAnchor.constraint(equalTo: card.topAnchor, constant: 12),
+            stack.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -12),
+            stack.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 14),
+            stack.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -14),
+        ])
+        col.addArrangedSubview(card)
+        return col
+    }
+
+    private func reorderPDF(from: Int, to: Int) {
+        guard pdfItems.indices.contains(from), pdfItems.indices.contains(to), from != to else { return }
+        let moved = pdfItems.remove(at: from)
+        pdfItems.insert(moved, at: to)
+        focusedListIndex = to
+        rebuildUI()
+    }
+
+    @objc private func mergePDFsTapped() {
+        guard pdfItems.count >= 2, !pdfItems.contains(where: \.isLocked) else { return }
+        let ordered = pdfItems.map(\.url)
+        onDismiss()
+        ActionServer.shared.perform(ActionInfo(kind: .mergePDFs, urls: ordered))
+    }
+
+    // MARK: - 内联视图 6：空格自绘搜索（不用 NSTextField，零丢字、支持拼音首字母）
+
+    private struct SearchEntry {
+        let id: String
+        let iconID: String
+        let title: String
+        let shortcut: String
+        let keywords: String
+        let disabledReason: String?
+        let run: () -> Void
+    }
+
+    private func allSearchEntries() -> [SearchEntry] {
+        var list: [SearchEntry] = []
+        let keyKeywords: [QuickKey: String] = [
+            .q: "lj fzlj fuzhilujing path copy 路径 复制路径",
+            .w: "xj xjwj xinjianwenjian new file 新建 新建文件",
+            .e: "bjq ybjqdk editor cursor vscode 打开 编辑器",
+            .r: "gm plgm pilianggaiming rename batch 改名 批量改名",
+            .t: "zd yzddk terminal ghostty iterm 打开 终端",
+            .a: isAllZips ? "jy jieya unzip extract 解压 压缩包" : "ys yasuo zip compress 压缩",
+            .s: "yd ydd yidongdao move 移动 移动到",
+            .d: "fzl sc yddfzl trash delete 废纸篓 删除",
+            .f: "tp hb ystp zh tphpdf tupian pdf image convert compress merge jpg png heic 图片 压缩 转换 合并",
+            .g: "ml cyml dkcyml folder open 常用目录 打开目录",
+            .z: "cx cxsyb chexiao undo 撤销 上一步",
+            .x: "jq jianqie cut 剪切",
+            .c: "fz fzd fuzhidao copyto 复制到",
+            .v: "zt ztdcc zhantie paste 粘贴",
+            .b: "yc xsycwj ycwj hidden toggle 隐藏 显示隐藏文件",
+        ]
+
+        for row in QuickKey.rows {
+            for key in row {
+                let display = key == .a ? (isAllZips ? "解压到文件夹" : "压缩为 ZIP") : shortTitle(for: key)
+                list.append(SearchEntry(
+                    id: key.rawValue,
+                    iconID: iconID(for: key),
+                    title: display,
+                    shortcut: key.rawValue,
+                    keywords: (keyKeywords[key] ?? "") + " " + display,
+                    disabledReason: unavailableReason(for: key),
+                    run: { [weak self] in self?.executeKey(key, shift: false) }
+                ))
+            }
+        }
+
+        // 额外小工具与高危动作
+        let blankReason = context.isBlank ? "先在访达里选中文件" : nil
+        list.append(SearchEntry(
+            id: "name", iconID: "name", title: "复制文件名", shortcut: "↩",
+            keywords: "wjm fzwjm fuzhiwenjianming copy name 文件名 复制文件名",
+            disabledReason: blankReason,
+            run: { [weak self] in
+                guard let self else { return }
+                let urls = self.context.selection
+                self.onDismiss()
+                ActionServer.shared.perform(ActionInfo(kind: .copyName, urls: urls))
+            }
+        ))
+        list.append(SearchEntry(
+            id: "info", iconID: "info", title: "选中项信息", shortcut: "↩",
+            keywords: "xx xzx xuanzhongxiangxinxi info size 信息 大小",
+            disabledReason: blankReason,
+            run: { [weak self] in
+                guard let self else { return }
+                let urls = self.context.selection
+                self.onDismiss()
+                ActionServer.shared.perform(ActionInfo(kind: .fileInfo, urls: urls))
+            }
+        ))
+        list.append(SearchEntry(
+            id: "hide", iconID: "hide", title: "隐藏/取消隐藏选中项", shortcut: "↩",
+            keywords: "ycxzx yincang hide 隐藏 取消隐藏",
+            disabledReason: blankReason,
+            run: { [weak self] in
+                guard let self else { return }
+                let urls = self.context.selection
+                self.onDismiss()
+                ActionServer.shared.perform(ActionInfo(kind: .toggleHiddenItem, urls: urls))
+            }
+        ))
+        list.append(SearchEntry(
+            id: "cancelcut", iconID: "cancelcut", title: "取消剪切", shortcut: "↩",
+            keywords: "qxjq quxiaojianqie cancel cut 取消剪切",
+            disabledReason: context.cutPaths.isEmpty ? "还没有剪切文件" : nil,
+            run: { [weak self] in
+                self?.onDismiss()
+                ActionServer.shared.perform(ActionInfo(kind: .cancelCut))
+            }
+        ))
+        list.append(SearchEntry(
+            id: "copy", iconID: "copy", title: "复制文件", shortcut: "↩",
+            keywords: "fzwj fuzhiwenjian duplicate copy file 复制文件",
+            disabledReason: blankReason,
+            run: { [weak self] in
+                guard let self else { return }
+                let urls = self.context.selection
+                self.onDismiss()
+                ActionServer.shared.perform(ActionInfo(kind: .copyFile, urls: urls))
+            }
+        ))
+        list.append(SearchEntry(
+            id: "erase", iconID: "erase", title: "彻底删除…", shortcut: "⇧D",
+            keywords: "cdsc sc chedishanchu erase delete permanently 彻底删除",
+            disabledReason: blankReason,
+            run: { [weak self] in self?.executeKey(.d, shift: true) }
+        ))
+        return list
+    }
+
+    private func filteredSearchEntries() -> [SearchEntry] {
+        let token = searchQuery.trimmingCharacters(in: .whitespaces).lowercased().replacingOccurrences(of: " ", with: "")
+        let all = allSearchEntries()
+        if token.isEmpty {
+            return all.sorted { ($0.disabledReason == nil ? 0 : 1) < ($1.disabledReason == nil ? 0 : 1) }
+        }
+        return all.compactMap { entry -> (entry: SearchEntry, score: Int)? in
+            let words = entry.keywords.lowercased().split(separator: " ").map(String.init)
+            var best = 999
+            for (idx, word) in words.enumerated() {
+                if word == token { best = min(best, idx == 0 ? 0 : 1) }
+                else if word.hasPrefix(token) { best = min(best, idx == 0 ? 2 : 3) }
+                else if word.contains(token) { best = min(best, 5) }
+            }
+            guard best < 999 else { return nil }
+            let availPenalty = entry.disabledReason == nil ? 0 : 50
+            return (entry, best + availPenalty)
+        }
+        .sorted { $0.score < $1.score }
+        .map(\.entry)
+    }
+
+    private func buildSearchView(dark: Bool) -> NSView {
+        let w = panelWidth - (panelWidth <= 450 ? 24 : 28)
+        let col = NSStackView()
+        col.orientation = .vertical
+        col.alignment = .leading
+        col.spacing = 10
+
+        // 自绘搜索头（66pt）
+        let head = NSView()
+        head.translatesAutoresizingMaskIntoConstraints = false
+        head.widthAnchor.constraint(equalToConstant: w).isActive = true
+        head.heightAnchor.constraint(equalToConstant: 66).isActive = true
+
+        let icon = NSImageView(image: NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: "搜索") ?? NSImage())
+        icon.contentTintColor = PrismStyle.blue(dark: dark)
+        icon.translatesAutoresizingMaskIntoConstraints = false
+
+        let queryText = searchQuery.isEmpty ? "搜索全部动作（支持拼音首字母，如 ys / gm / tp）" : searchQuery
+        let queryLabel = NSTextField(labelWithString: queryText)
+        queryLabel.font = .systemFont(ofSize: searchQuery.isEmpty ? 13.5 : 16, weight: searchQuery.isEmpty ? .regular : .medium)
+        queryLabel.textColor = searchQuery.isEmpty ? PrismStyle.muted(dark: dark) : PrismStyle.ink(dark: dark)
+        queryLabel.lineBreakMode = .byTruncatingHead
+        queryLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        let caret = NSView()
+        caret.wantsLayer = true
+        caret.layer?.backgroundColor = PrismStyle.blue(dark: dark).cgColor
+        caret.translatesAutoresizingMaskIntoConstraints = false
+
+        let escBtn = KeyBadgeButton(text: "Esc", dark: dark) { [weak self] in self?.enterMode(.root) }
+        escBtn.translatesAutoresizingMaskIntoConstraints = false
+
+        head.addSubview(icon)
+        head.addSubview(queryLabel)
+        head.addSubview(caret)
+        head.addSubview(escBtn)
+
+        NSLayoutConstraint.activate([
+            icon.leadingAnchor.constraint(equalTo: head.leadingAnchor, constant: 6),
+            icon.centerYAnchor.constraint(equalTo: head.centerYAnchor),
+            icon.widthAnchor.constraint(equalToConstant: 18),
+            icon.heightAnchor.constraint(equalToConstant: 18),
+
+            escBtn.trailingAnchor.constraint(equalTo: head.trailingAnchor, constant: -2),
+            escBtn.centerYAnchor.constraint(equalTo: head.centerYAnchor),
+
+            queryLabel.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 10),
+            queryLabel.centerYAnchor.constraint(equalTo: head.centerYAnchor),
+            queryLabel.trailingAnchor.constraint(lessThanOrEqualTo: escBtn.leadingAnchor, constant: -16),
+
+            caret.leadingAnchor.constraint(equalTo: searchQuery.isEmpty ? queryLabel.leadingAnchor : queryLabel.trailingAnchor, constant: searchQuery.isEmpty ? -1 : 2),
+            caret.centerYAnchor.constraint(equalTo: head.centerYAnchor),
+            caret.widthAnchor.constraint(equalToConstant: 1.5),
+            caret.heightAnchor.constraint(equalToConstant: 18),
+        ])
+        col.addArrangedSubview(head)
+
+        let matches = filteredSearchEntries()
+        if focusedListIndex >= matches.count { focusedListIndex = max(0, matches.count - 1) }
+
+        if matches.isEmpty {
+            col.addArrangedSubview(buildEmptyBox(title: "没有匹配的动作", subtitle: "按退格键重输，或按 Esc 返回", dark: dark, width: w))
+        } else {
+            let visible = Array(matches.prefix(8))
+            let rows: [NSView] = visible.enumerated().map { idx, item in
+                SearchResultRowView(
+                    icon: MenuIconFactory.prismIcon(item.iconID, size: 18, dimmed: item.disabledReason != nil, isDark: dark),
+                    title: item.title,
+                    disabledReason: item.disabledReason,
+                    shortcut: item.shortcut,
+                    focused: idx == focusedListIndex,
+                    dark: dark
+                ) {
+                    if item.disabledReason == nil { item.run() } else { NSSound.beep() }
+                }
+            }
+            col.addArrangedSubview(wrapListStack(rows, width: w, dark: dark))
+        }
+
+        col.addArrangedSubview(buildSubFooter(left: "↑↓ 选择 · ↩ 执行", right: "\(matches.count) 个动作", dark: dark, width: w))
+        return col
+    }
+
+    // MARK: - 通用二级头/底/容器
+
+    private func buildSubHeader(title: String, detail: String, iconID: String, dark: Bool, width: CGFloat) -> NSView {
+        let head = NSView()
+        head.translatesAutoresizingMaskIntoConstraints = false
+        head.widthAnchor.constraint(equalToConstant: width).isActive = true
+        head.heightAnchor.constraint(equalToConstant: 66).isActive = true
+
+        let back = BackCircleButton(dark: dark) { [weak self] in self?.enterMode(.root) }
+        back.translatesAutoresizingMaskIntoConstraints = false
+
+        let icon = NSImageView(image: MenuIconFactory.prismIcon(iconID, size: 22, isDark: dark))
+        icon.translatesAutoresizingMaskIntoConstraints = false
+
+        let titleL = NSTextField(labelWithString: title)
+        titleL.font = .systemFont(ofSize: 16, weight: .semibold)
+        titleL.textColor = PrismStyle.ink(dark: dark)
+
+        let subL = NSTextField(labelWithString: detail)
+        subL.font = .systemFont(ofSize: 12)
+        subL.textColor = PrismStyle.muted(dark: dark)
+        subL.lineBreakMode = .byTruncatingMiddle
+
+        let textCol = NSStackView(views: [titleL, subL])
+        textCol.orientation = .vertical
+        textCol.alignment = .leading
+        textCol.spacing = 2
+        textCol.translatesAutoresizingMaskIntoConstraints = false
+
+        let esc = KeyBadgeButton(text: "Esc", dark: dark) { [weak self] in self?.enterMode(.root) }
+        esc.translatesAutoresizingMaskIntoConstraints = false
+
+        head.addSubview(back)
+        head.addSubview(icon)
+        head.addSubview(textCol)
+        head.addSubview(esc)
+
+        NSLayoutConstraint.activate([
+            back.leadingAnchor.constraint(equalTo: head.leadingAnchor, constant: 2),
+            back.centerYAnchor.constraint(equalTo: head.centerYAnchor),
+            back.widthAnchor.constraint(equalToConstant: 28),
+            back.heightAnchor.constraint(equalToConstant: 28),
+
+            icon.leadingAnchor.constraint(equalTo: back.trailingAnchor, constant: 10),
+            icon.centerYAnchor.constraint(equalTo: head.centerYAnchor),
+            icon.widthAnchor.constraint(equalToConstant: 22),
+            icon.heightAnchor.constraint(equalToConstant: 22),
+
+            esc.trailingAnchor.constraint(equalTo: head.trailingAnchor, constant: -2),
+            esc.centerYAnchor.constraint(equalTo: head.centerYAnchor),
+
+            textCol.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 10),
+            textCol.trailingAnchor.constraint(lessThanOrEqualTo: esc.leadingAnchor, constant: -10),
+            textCol.centerYAnchor.constraint(equalTo: head.centerYAnchor),
+        ])
+        return head
+    }
+
+    private func wrapListStack(_ rows: [NSView], width: CGFloat, dark: Bool) -> NSView {
+        let box = NSView()
+        box.wantsLayer = true
+        box.layer?.cornerRadius = 15
+        box.layer?.cornerCurve = .continuous
+        box.layer?.backgroundColor = PrismStyle.shade(dark: dark).cgColor
+        box.layer?.borderColor = PrismStyle.line(dark: dark).cgColor
+        box.layer?.borderWidth = 1
+        box.translatesAutoresizingMaskIntoConstraints = false
+        box.widthAnchor.constraint(equalToConstant: width).isActive = true
+
+        let stack = NSStackView(views: rows)
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 3
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        box.addSubview(stack)
+        for r in rows { r.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true }
+
+        NSLayoutConstraint.activate([
+            stack.topAnchor.constraint(equalTo: box.topAnchor, constant: 5),
+            stack.bottomAnchor.constraint(equalTo: box.bottomAnchor, constant: -5),
+            stack.leadingAnchor.constraint(equalTo: box.leadingAnchor, constant: 5),
+            stack.trailingAnchor.constraint(equalTo: box.trailingAnchor, constant: -5),
+        ])
+        return box
+    }
+
+    private func buildEmptyBox(title: String, subtitle: String, dark: Bool, width: CGFloat) -> NSView {
+        let box = NSView()
+        box.wantsLayer = true
+        box.layer?.cornerRadius = 15
+        box.layer?.backgroundColor = PrismStyle.shade(dark: dark).cgColor
+        box.layer?.borderColor = PrismStyle.line(dark: dark).cgColor
+        box.layer?.borderWidth = 1
+        box.translatesAutoresizingMaskIntoConstraints = false
+        box.widthAnchor.constraint(equalToConstant: width).isActive = true
+
+        let t = NSTextField(labelWithString: title)
+        t.font = .systemFont(ofSize: 14, weight: .semibold)
+        t.textColor = PrismStyle.ink(dark: dark)
+        let s = NSTextField(labelWithString: subtitle)
+        s.font = .systemFont(ofSize: 12)
+        s.textColor = PrismStyle.muted(dark: dark)
+
+        let stack = NSStackView(views: [t, s])
+        stack.orientation = .vertical
+        stack.alignment = .centerX
+        stack.spacing = 6
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        box.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.topAnchor.constraint(equalTo: box.topAnchor, constant: 28),
+            stack.bottomAnchor.constraint(equalTo: box.bottomAnchor, constant: -28),
+            stack.centerXAnchor.constraint(equalTo: box.centerXAnchor),
+        ])
+        return box
+    }
+
+    private func buildSubFooter(left: String, right: String, dark: Bool, width: CGFloat) -> NSView {
+        let foot = NSView()
+        foot.translatesAutoresizingMaskIntoConstraints = false
+        foot.widthAnchor.constraint(equalToConstant: width).isActive = true
+        foot.heightAnchor.constraint(equalToConstant: 20).isActive = true
+
+        let l = NSTextField(labelWithString: left)
+        l.font = .systemFont(ofSize: 11.5)
+        l.textColor = PrismStyle.muted(dark: dark)
+        l.translatesAutoresizingMaskIntoConstraints = false
+
+        let r = NSTextField(labelWithString: right)
+        r.font = .systemFont(ofSize: 11.5)
+        r.textColor = PrismStyle.muted(dark: dark)
+        r.translatesAutoresizingMaskIntoConstraints = false
+
+        foot.addSubview(l)
+        foot.addSubview(r)
+        NSLayoutConstraint.activate([
+            l.leadingAnchor.constraint(equalTo: foot.leadingAnchor, constant: 4),
+            l.centerYAnchor.constraint(equalTo: foot.centerYAnchor),
+            r.trailingAnchor.constraint(equalTo: foot.trailingAnchor, constant: -4),
+            r.centerYAnchor.constraint(equalTo: foot.centerYAnchor),
+        ])
+        return foot
+    }
+
+    // MARK: - 键盘路由（物理键码，不受中文输入法阻塞，支持上下文排队与连按）
+
+    override func keyDown(with event: NSEvent) {
+        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        let keyCode = event.keyCode
+
+        // 防止按住字母产生重复触发（仅允许方向键与退格重复）
+        if event.isARepeat && ![123, 124, 125, 126, 51].contains(keyCode) {
+            return
+        }
+
+        // Esc 先收内层，再收根面板
+        if keyCode == 53 {
+            if mode != .root {
+                enterMode(.root)
+            } else {
+                onDismiss()
+            }
+            return
+        }
+
+        // W 模式由 IMEAwareTextField 接管
+        if mode == .newFile {
+            super.keyDown(with: event)
+            return
+        }
+
+        // ⌘ 组合不拦截（⌘W 收面板）
+        if flags.contains(.command) {
+            if keyCode == 13 { onDismiss() }
+            return
+        }
+
+        handlePhysicalKey(keyCode: keyCode,
+                          shift: flags.contains(.shift),
+                          option: flags.contains(.option),
+                          command: flags.contains(.command))
+    }
+
+    private func handlePhysicalKey(keyCode: UInt16, shift: Bool, option: Bool, command: Bool) {
+        if context.isLoading {
+            if queuedInputs.count < 24 { queuedInputs.append(.physical(keyCode, shift, option)) }
+            return
+        }
+        guard !context.timedOut || keyCode == 15 else { return }
+        // 防 ⌥R 刚打开面板后 Option 松得稍晚紧接 R：视为批量改名 R，不误关面板
+        if mode == .root && keyCode == 15 && (HotKeyCenter.shared.wasTriggeredRecently(within: 0.25) || ProcessInfo.processInfo.systemUptime - openedAt < 0.25) {
+            executeKey(.r, shift: shift)
+            return
+        }
+
+        // 自绘搜索模式：直接采集物理字母/数字/空格/退格，不弹输入法
+        if mode == .search {
+            switch keyCode {
+            case 51: // Backspace
+                if !searchQuery.isEmpty { searchQuery.removeLast(); focusedListIndex = 0; rebuildUI() }
+            case 126: // Up
+                moveListFocus(delta: -1, count: min(8, filteredSearchEntries().count))
+            case 125: // Down
+                moveListFocus(delta: 1, count: min(8, filteredSearchEntries().count))
+            case 36, 76: // Return
+                let list = filteredSearchEntries()
+                if list.indices.contains(focusedListIndex) {
+                    if list[focusedListIndex].disabledReason == nil { list[focusedListIndex].run() }
+                    else { NSSound.beep() }
+                }
+            case 49: // Space
+                searchQuery.append(" ")
+                focusedListIndex = 0
+                rebuildUI()
+            default:
+                if let ch = Self.asciiCharFrom(keyCode: keyCode) {
+                    searchQuery.append(ch)
+                    focusedListIndex = 0
+                    rebuildUI()
+                }
+            }
+            return
+        }
+
+        // 方向键与回车
+        switch keyCode {
+        case 123, 124, 125, 126: // Left / Right / Down / Up
+            handleArrow(keyCode: keyCode, option: option)
+            return
+        case 36, 76: // Return
+            handleReturnInCurrentMode()
+            return
+        case 48: // Tab
+            if mode == .root {
+                let all = QuickKey.allCases
+                let idx = all.firstIndex(of: highlightedKey) ?? 0
+                focusKey(all[(idx + (shift ? -1 : 1) + all.count) % all.count])
+            }
+            return
+        default:
+            break
+        }
+
+        // 数字键 1–9
+        if let digit = Self.digitFrom(keyCode: keyCode), digit >= 1 {
+            handleDigit(digit)
+            return
+        }
+
+        // 空格进入自绘搜索
+        if keyCode == 49 && mode == .root {
+            searchQuery = ""
+            enterMode(.search)
+            return
+        }
+
+        // 15 键字母与连按（QQ / FF / SS / CC / GG）
+        if let qk = QuickKey.from(keyCode: keyCode) {
+            switch mode {
+            case .root:
+                executeKey(qk, shift: shift)
+            case .pathCopy where qk == .q:
+                executePathCopy(context.config.lastChoices.pathFormat)
+            case .imageProcess where qk == .f:
+                executeImageProcess(preset: context.config.lastChoices.imagePreset,
+                                    quality: context.config.lastChoices.imageQuality)
+            case .folderList(let activeKey) where qk == activeKey:
+                if let folder = preferredFolder(for: activeKey) {
+                    executeFolderAction(key: activeKey, folder: folder)
+                } else {
+                    NSSound.beep()
+                }
+            default:
+                break
+            }
+        }
+    }
+
+    private func handleArrow(keyCode: UInt16, option: Bool) {
+        switch mode {
+        case .root:
+            let all = QuickKey.allCases
+            let idx = all.firstIndex(of: highlightedKey) ?? 0
+            let delta: Int = switch keyCode {
+            case 123: -1
+            case 124: 1
+            case 126: -5
+            case 125: 5
+            default: 0
+            }
+            focusKey(all[(idx + delta + all.count) % all.count])
+        case .pathCopy:
+            if keyCode == 126 || keyCode == 125 {
+                moveListFocus(delta: keyCode == 125 ? 1 : -1, count: PathCopyFormat.allCases.count)
+            }
+        case .folderList:
+            let count = min(9, context.config.orderedFoldersForQuickAccess(includeMissing: true).count)
+            if keyCode == 126 || keyCode == 125 {
+                moveListFocus(delta: keyCode == 125 ? 1 : -1, count: count)
+            }
+        case .imageProcess:
+            if keyCode == 126 || keyCode == 125 {
+                let count = ImageProcessPreset.allCases.count
+                focusedListIndex = (focusedListIndex + (keyCode == 125 ? 1 : -1) + count) % count
+                selectedImagePreset = ImageProcessPreset.allCases[focusedListIndex]
+                rebuildUI()
+            }
+        case .pdfMerge:
+            if keyCode == 126 || keyCode == 125 {
+                let delta = keyCode == 125 ? 1 : -1
+                if option {
+                    reorderPDF(from: focusedListIndex, to: focusedListIndex + delta)
+                } else {
+                    moveListFocus(delta: delta, count: pdfItems.count)
+                }
+            }
+        default:
+            break
+        }
+    }
+
+    private func moveListFocus(delta: Int, count: Int) {
+        guard count > 0 else { return }
+        focusedListIndex = (focusedListIndex + delta + count) % count
+        rebuildUI()
+    }
+
+    private func handleDigit(_ digit: Int) {
+        let idx = digit - 1
+        switch mode {
+        case .root:
+            if idx < 5 { triggerFolderSlot(idx) }
+        case .pathCopy:
+            let all = PathCopyFormat.allCases
+            if all.indices.contains(idx) { executePathCopy(all[idx]) }
+        case .folderList(let key):
+            let folders = context.config.orderedFoldersForQuickAccess(includeMissing: true)
+            if folders.indices.contains(idx) { executeFolderAction(key: key, folder: folders[idx]) }
+        case .imageProcess:
+            let all = ImageProcessPreset.allCases
+            if all.indices.contains(idx) {
+                let preset = all[idx]
+                executeImageProcess(preset: preset, quality: preset.supportsQuality ? imageQuality : 1.0)
+            }
+        default:
+            break
+        }
+    }
+
+    private func handleReturnInCurrentMode() {
+        switch mode {
+        case .root:
+            executeKey(highlightedKey, shift: false)
+        case .pathCopy:
+            let all = PathCopyFormat.allCases
+            if all.indices.contains(focusedListIndex) { executePathCopy(all[focusedListIndex]) }
+        case .folderList(let key):
+            let folders = context.config.orderedFoldersForQuickAccess(includeMissing: true)
+            if folders.indices.contains(focusedListIndex) { executeFolderAction(key: key, folder: folders[focusedListIndex]) }
+        case .imageProcess:
+            executeImageProcess(preset: selectedImagePreset, quality: imageQuality)
+        case .pdfMerge:
+            mergePDFsTapped()
+        default:
+            break
+        }
+    }
+
+    // MARK: - QuickLook 缩略图异步加载（关闭即取消释放）
+
+    private func loadThumbnailsAsync() {
+        cancelThumbnails()
+        let urls = Array(context.selection.prefix(3))
+        guard !urls.isEmpty, let fan = thumbFanView else { return }
+        let scale = screen?.backingScaleFactor ?? 2.0
+        let gen = context.generation
+
+        for (idx, url) in urls.enumerated() {
+            let req = QLThumbnailGenerator.Request(
+                fileAt: url,
+                size: CGSize(width: 48, height: 48),
+                scale: scale,
+                representationTypes: .thumbnail
+            )
+            activeThumbRequests.append(req)
+            QLThumbnailGenerator.shared.generateBestRepresentation(for: req) { [weak self, weak fan] rep, _ in
+                guard let image = rep?.nsImage else { return }
+                DispatchQueue.main.async {
+                    guard let self, self.context.generation == gen, self.mode == .root else { return }
+                    fan?.setThumbnail(image, at: idx)
+                }
+            }
+        }
+    }
+
+    private func cancelThumbnails() {
+        for req in activeThumbRequests {
+            QLThumbnailGenerator.shared.cancel(req)
+        }
+        activeThumbRequests.removeAll()
+    }
+
+    // MARK: - 键码映射辅助
+
+    private static func digitFrom(keyCode: UInt16) -> Int? {
+        switch keyCode {
+        case 18, 83: return 1
+        case 19, 84: return 2
+        case 20, 85: return 3
+        case 21, 86: return 4
+        case 23, 87: return 5
+        case 22, 88: return 6
+        case 26, 89: return 7
+        case 28, 91: return 8
+        case 25, 92: return 9
+        default: return nil
+        }
+    }
+
+    private static func asciiCharFrom(keyCode: UInt16) -> Character? {
+        let map: [UInt16: Character] = [
+            0: "a", 11: "b", 8: "c", 2: "d", 14: "e", 3: "f", 5: "g", 4: "h", 34: "i",
+            38: "j", 40: "k", 37: "l", 46: "m", 45: "n", 31: "o", 35: "p", 12: "q", 15: "r",
+            1: "s", 17: "t", 32: "u", 9: "v", 13: "w", 7: "x", 16: "y", 6: "z",
+            18: "1", 19: "2", 20: "3", 21: "4", 23: "5", 22: "6", 26: "7", 28: "8", 25: "9", 29: "0",
+        ]
+        return map[keyCode]
+    }
+
+    private static func readShowHiddenPref() -> Bool {
+        let val = CFPreferencesCopyAppValue("AppleShowAllFiles" as CFString, "com.apple.finder" as CFString)
+        if let boolVal = val as? Bool { return boolVal }
+        if let strVal = val as? String { return strVal.uppercased() == "YES" || strVal.lowercased() == "true" }
+        return false
+    }
+}
+
+// MARK: - 棱光顶部入射分光与导引光路图层
+
+private final class EdgeRefractionLayer: NSView {
+    var isSubView: Bool = false { didSet { needsDisplay = true } }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard !PrismStyle.reduceTransparency, let ctx = NSGraphicsContext.current?.cgContext else { return }
+        ctx.saveGState()
+        let scaleX = bounds.width / 476.0
+        let scaleY = bounds.height / 96.0
+        ctx.translateBy(x: 0, y: bounds.height)
+        ctx.scaleBy(x: scaleX, y: -scaleY)
+        if isSubView { ctx.setAlpha(0.45) }
+
+        // 左上入射光晕
+        let colors = [
+            PrismStyle.hex(0xFFFFFF, alpha: 0.72).cgColor,
+            PrismStyle.hex(0xBBFCFF, alpha: 0.45).cgColor,
+            PrismStyle.hex(0x46EEFF, alpha: 0.16).cgColor,
+            PrismStyle.hex(0x0095FF, alpha: 0.0).cgColor,
+        ] as CFArray
+        if let grad = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors, locations: [0, 0.2, 0.5, 1]) {
+            ctx.saveGState()
+            ctx.translateBy(x: 9, y: 27)
+            ctx.scaleBy(x: 1.0, y: 39.0 / 84.0)
+            ctx.drawRadialGradient(grad, startCenter: .zero, startRadius: 0, endCenter: .zero, endRadius: 84, options: [])
+            ctx.restoreGState()
+        }
+
+        // 三道棱镜分光弧线
+        let curves: [(String, NSColor, CGFloat, CGFloat)] = [
+            ("M-7 28C81 38 95 131 503 -29", PrismStyle.hex(0x8DFFFF), 1.0, 0.65),
+            ("M-7 28C66 28 108 125 509 -10", PrismStyle.hex(0xB1FAFF), 0.75, 0.30),
+            ("M-7 28C73 18 88 132 498 15", PrismStyle.hex(0xF9A3E8), 0.85, 0.40),
+        ]
+        ctx.setLineCap(.round)
+        for (d, color, width, alpha) in curves {
+            let p = SVGPathParser.parse(d)
+            ctx.saveGState()
+            ctx.setShadow(offset: .zero, blur: 5, color: color.withAlphaComponent(0.45).cgColor)
+            ctx.addPath(p)
+            ctx.setStrokeColor(color.withAlphaComponent(alpha).cgColor)
+            ctx.setLineWidth(width)
+            ctx.strokePath()
+            ctx.restoreGState()
+        }
+
+        // 左边入射亮点
+        let spark = CGMutablePath()
+        spark.move(to: CGPoint(x: 0, y: 17))
+        spark.addLine(to: CGPoint(x: 2, y: 28))
+        spark.addLine(to: CGPoint(x: 34, y: 19))
+        spark.addLine(to: CGPoint(x: 2, y: 30))
+        spark.addLine(to: CGPoint(x: 0, y: 60))
+        ctx.addPath(spark)
+        ctx.setFillColor(NSColor.white.withAlphaComponent(0.92).cgColor)
+        ctx.fillPath()
+
+        ctx.restoreGState()
+    }
+}
+
+/// 导引光路层：从指针入射处 (1.5, top-29) 贴左内侧下行，提前 13pt 拐入目标键底边缝，收束于底边中心 2pt 亮点
+private final class LightPathOverlay: NSView {
+    private let glowLayer = CAShapeLayer()
+    private let coreLayer = CAShapeLayer()
+    private let gradientLayer = CAGradientLayer()
+    private let hookLayer = CAShapeLayer()
+    private let dotLayer = CAShapeLayer()
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+
+        glowLayer.fillColor = nil
+        glowLayer.lineCap = .round
+        glowLayer.lineJoin = .round
+        glowLayer.lineWidth = 4.5
+        glowLayer.opacity = 0.56
+
+        coreLayer.fillColor = nil
+        coreLayer.lineCap = .round
+        coreLayer.lineJoin = .round
+        coreLayer.lineWidth = 1.15
+
+        gradientLayer.startPoint = CGPoint(x: 0, y: 1)
+        gradientLayer.endPoint = CGPoint(x: 1, y: 0)
+        gradientLayer.mask = coreLayer
+
+        hookLayer.fillColor = nil
+        hookLayer.lineCap = .round
+        hookLayer.lineJoin = .round
+        hookLayer.lineWidth = 1.5
+
+        dotLayer.fillColor = NSColor.white.cgColor
+
+        layer?.addSublayer(glowLayer)
+        layer?.addSublayer(gradientLayer)
+        layer?.addSublayer(hookLayer)
+        layer?.addSublayer(dotLayer)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    func clear() {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        glowLayer.path = nil
+        coreLayer.path = nil
+        hookLayer.path = nil
+        dotLayer.path = nil
+        CATransaction.commit()
+    }
+
+    func update(panelHeight: CGFloat, gridMinX: CGFloat, targetRect: NSRect, tint: NSColor, dark: Bool) {
+        let reduceTrans = PrismStyle.reduceTransparency
+        let originX: CGFloat = 1.5
+        let originY = panelHeight - 29.0
+        let gutterX = max(5.0, gridMinX - 6.0)
+        let seamY = targetRect.minY - 2.0
+        let targetX = targetRect.midX
+        let tipY = targetRect.minY + 3.5
+
+        let path = CGMutablePath()
+        path.move(to: CGPoint(x: originX, y: originY))
+        path.addCurve(to: CGPoint(x: gutterX, y: seamY + 13),
+                      control1: CGPoint(x: originX, y: originY - 45),
+                      control2: CGPoint(x: gutterX, y: seamY + 64))
+        path.addQuadCurve(to: CGPoint(x: gutterX + 17, y: seamY),
+                          control: CGPoint(x: gutterX, y: seamY))
+        let bendStart = max(gutterX + 17, targetX - 30)
+        path.addLine(to: CGPoint(x: bendStart, y: seamY))
+        path.addQuadCurve(to: CGPoint(x: targetX, y: tipY),
+                          control: CGPoint(x: targetX - 14, y: seamY))
+
+        let hook = CGMutablePath()
+        hook.move(to: CGPoint(x: bendStart, y: seamY))
+        hook.addQuadCurve(to: CGPoint(x: targetX, y: tipY),
+                          control: CGPoint(x: targetX - 14, y: seamY))
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        gradientLayer.frame = bounds
+        glowLayer.frame = bounds
+        coreLayer.frame = bounds
+        hookLayer.frame = bounds
+        dotLayer.frame = bounds
+
+        let cyan = PrismStyle.hex(0x65F9FF)
+        gradientLayer.colors = [cyan.cgColor, tint.cgColor]
+
+        glowLayer.isHidden = reduceTrans
+        glowLayer.path = reduceTrans ? nil : path
+        glowLayer.strokeColor = tint.withAlphaComponent(dark ? 0.55 : 0.38).cgColor
+        glowLayer.shadowColor = tint.cgColor
+        glowLayer.shadowRadius = 4.5
+        glowLayer.shadowOpacity = dark ? 0.72 : 0.45
+        glowLayer.shadowOffset = .zero
+
+        coreLayer.path = path
+        hookLayer.path = hook
+        hookLayer.strokeColor = tint.cgColor
+        dotLayer.path = CGPath(ellipseIn: CGRect(x: targetX - 2, y: tipY - 2, width: 4, height: 4), transform: nil)
+        CATransaction.commit()
+    }
+}
+
+// MARK: - 根面板子组件（缩略图扇面、数字槽、键帽、按钮）
+
+private final class ThumbnailFanView: NSView {
+    private var cards: [NSImageView] = []
+
+    init(urls: [URL], folder: URL?, isLoading: Bool) {
+        super.init(frame: .zero)
+        wantsLayer = true
+
+        let items: [NSImage]
+        if isLoading {
+            items = [NSWorkspace.shared.icon(for: .folder)]
+        } else if urls.isEmpty {
+            let icon = folder.map { NSWorkspace.shared.icon(forFile: $0.path) } ?? NSWorkspace.shared.icon(for: .folder)
+            items = [icon]
+        } else {
+            items = urls.prefix(3).map { NSWorkspace.shared.icon(forFile: $0.path) }
+        }
+
+        let configs: [(x: CGFloat, y: CGFloat, w: CGFloat, h: CGFloat, deg: CGFloat)] = items.count == 1
+            ? [(11, 2, 44, 40, -5)]
+            : [(1, 2, 42, 38, -16), (13, 5, 42, 38, -2), (23, 0, 42, 38, 12)]
+
+        for (i, img) in items.enumerated() {
+            let cfg = configs[min(i, configs.count - 1)]
+            let card = NSImageView(frame: NSRect(x: cfg.x, y: cfg.y, width: cfg.w, height: cfg.h))
+            card.image = img
+            card.imageScaling = .scaleProportionallyUpOrDown
+            card.wantsLayer = true
+            card.layer?.cornerRadius = 4
+            card.layer?.masksToBounds = true
+            card.layer?.borderColor = NSColor.white.withAlphaComponent(0.9).cgColor
+            card.layer?.borderWidth = items.count > 1 ? 1.5 : 0
+            card.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.12).cgColor
+            card.frameCenterRotation = -cfg.deg
+            addSubview(card)
+            cards.append(card)
+        }
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    func setThumbnail(_ image: NSImage, at index: Int) {
+        guard cards.indices.contains(index) else { return }
+        cards[index].image = image
+        cards[index].imageScaling = .scaleAxesIndependently
+    }
+}
+
+private final class SearchPillButton: NSView {
+    private let onTap: () -> Void
+    private var tracking: NSTrackingArea?
+    private let dark: Bool
+
+    init(dark: Bool, onTap: @escaping () -> Void) {
+        self.dark = dark
+        self.onTap = onTap
+        super.init(frame: .zero)
+        wantsLayer = true
+        layer?.cornerRadius = 13
+        layer?.cornerCurve = .continuous
+        layer?.backgroundColor = PrismStyle.shade(dark: dark).cgColor
+        layer?.borderColor = PrismStyle.line(dark: dark).cgColor
+        layer?.borderWidth = 1
+
+        let icon = NSImageView(image: NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: nil) ?? NSImage())
+        icon.contentTintColor = PrismStyle.muted(dark: dark)
+        icon.translatesAutoresizingMaskIntoConstraints = false
+        icon.widthAnchor.constraint(equalToConstant: 13).isActive = true
+        icon.heightAnchor.constraint(equalToConstant: 13).isActive = true
+
+        let label = NSTextField(labelWithString: "搜索")
+        label.font = .systemFont(ofSize: 12)
+        label.textColor = PrismStyle.ink(dark: dark)
+
+        let kbd = makeKeycapView("空格", dark: dark)
+
+        let row = NSStackView(views: [icon, label, kbd])
+        row.orientation = .horizontal
+        row.alignment = .centerY
+        row.spacing = 6
+        row.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(row)
+
+        NSLayoutConstraint.activate([
+            row.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
+            row.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -7),
+            row.centerYAnchor.constraint(equalTo: centerYAnchor),
+        ])
+
+        setAccessibilityElement(true)
+        setAccessibilityRole(.button)
+        setAccessibilityLabel("搜索全部动作，快捷键空格")
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func accessibilityPerformPress() -> Bool { onTap(); return true }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let tracking { removeTrackingArea(tracking) }
+        let area = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeAlways], owner: self)
+        addTrackingArea(area)
+        tracking = area
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        layer?.backgroundColor = PrismStyle.mark(dark: dark).cgColor
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        layer?.backgroundColor = PrismStyle.shade(dark: dark).cgColor
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        if bounds.contains(convert(event.locationInWindow, from: nil)) { onTap() }
+    }
+}
+
+private final class FolderSlotView: NSView {
+    private let onTap: () -> Void
+    private let dark: Bool
+    private var tracking: NSTrackingArea?
+
+    init(slot: FolderSlot, dark: Bool, onTap: @escaping () -> Void) {
+        self.dark = dark
+        self.onTap = onTap
+        super.init(frame: .zero)
+        wantsLayer = true
+        layer?.cornerRadius = 10
+        layer?.cornerCurve = .continuous
+
+        let isMissing = slot.folder?.isMissing == true
+        let isEmpty = slot.folder == nil
+
+        let topRow = NSStackView()
+        topRow.orientation = .horizontal
+        topRow.alignment = .centerY
+        topRow.spacing = 4
+
+        let iconImage: NSImage
+        if isEmpty {
+            iconImage = NSImage(systemSymbolName: "plus", accessibilityDescription: nil) ?? NSImage()
+        } else if isMissing {
+            iconImage = NSImage(systemSymbolName: "externaldrive.badge.exclamationmark", accessibilityDescription: nil) ?? NSImage()
+        } else {
+            iconImage = MenuIconFactory.prismIcon("folder", size: 14, isDark: dark)
+        }
+        let iv = NSImageView(image: iconImage)
+        iv.translatesAutoresizingMaskIntoConstraints = false
+        iv.widthAnchor.constraint(equalToConstant: 14).isActive = true
+        iv.heightAnchor.constraint(equalToConstant: 14).isActive = true
+        if isEmpty || isMissing {
+            iv.contentTintColor = isMissing ? PrismStyle.warn(dark: dark) : PrismStyle.off(dark: dark)
+        }
+        topRow.addArrangedSubview(iv)
+
+        let num = NSTextField(labelWithString: "\(slot.number)")
+        num.font = PrismStyle.roundedFont(size: 13.5, weight: .semibold)
+        num.textColor = (isEmpty || isMissing) ? PrismStyle.off(dark: dark) : PrismStyle.ink(dark: dark)
+        topRow.addArrangedSubview(num)
+
+        if isMissing {
+            let bang = NSTextField(labelWithString: "!")
+            bang.font = PrismStyle.roundedFont(size: 11, weight: .bold)
+            bang.textColor = PrismStyle.warn(dark: dark)
+            topRow.addArrangedSubview(bang)
+        }
+
+        let name = NSTextField(labelWithString: slot.folder?.name ?? "未固定")
+        name.font = .systemFont(ofSize: 11.5, weight: .medium)
+        name.textColor = (isEmpty || isMissing) ? PrismStyle.off(dark: dark) : PrismStyle.ink(dark: dark)
+        name.lineBreakMode = .byTruncatingMiddle
+        name.alignment = .center
+
+        let stack = NSStackView(views: [topRow, name])
+        stack.orientation = .vertical
+        stack.alignment = .centerX
+        stack.spacing = 2
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 4),
+            stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4),
+            stack.centerYAnchor.constraint(equalTo: centerYAnchor),
+        ])
+
+        toolTip = slot.folder?.path ?? "在「设置 → 常用目录」中固定目录"
+        setAccessibilityElement(true)
+        setAccessibilityRole(.button)
+        setAccessibilityLabel("数字键 \(slot.number)，\(slot.folder?.name ?? "未固定")\(isMissing ? "，未连接" : "")")
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func accessibilityPerformPress() -> Bool { onTap(); return true }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let tracking { removeTrackingArea(tracking) }
+        let area = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeAlways], owner: self)
+        addTrackingArea(area)
+        tracking = area
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        layer?.backgroundColor = PrismStyle.mark(dark: dark).cgColor
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        layer?.backgroundColor = NSColor.clear.cgColor
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        if bounds.contains(convert(event.locationInWindow, from: nil)) { onTap() }
+    }
+}
+
+/// 单个左手按键键帽（带顶部图标+字母、中间名称、以及支持连按的 5 颗键专属连按副标签）
+private final class KeyCapView: NSView {
+    let key: QuickKey
+    private let iconID: String
+    private let enabled: Bool
+    private let dark: Bool
+    private var isActive: Bool
+    private let onHover: () -> Void
+    private let onTap: () -> Void
+
+    private let bgLayer = CAGradientLayer()
+    private let borderLayer = CAShapeLayer()
+    private let bottomGlowBar = CAGradientLayer()
+    private let iconView = NSImageView()
+    private let letterLabel: NSTextField
+    private let titleLabel: NSTextField
+    private let subLabel: NSTextField?
+    private var tracking: NSTrackingArea?
+
+    init(key: QuickKey,
+         iconID: String,
+         title: String,
+         doubleTapNote: String?,
+         enabled: Bool,
+         active: Bool,
+         dark: Bool,
+         onHover: @escaping () -> Void,
+         onTap: @escaping () -> Void) {
+        self.key = key
+        self.iconID = iconID
+        self.enabled = enabled
+        self.isActive = active
+        self.dark = dark
+        self.onHover = onHover
+        self.onTap = onTap
+
+        self.letterLabel = NSTextField(labelWithString: key.rawValue)
+        self.titleLabel = NSTextField(labelWithString: title)
+        self.subLabel = doubleTapNote.map { NSTextField(labelWithString: $0) }
+
+        super.init(frame: .zero)
+        wantsLayer = true
+        layer?.cornerRadius = 14
+        layer?.cornerCurve = .continuous
+        layer?.masksToBounds = false
+
+        bgLayer.cornerRadius = 14
+        bgLayer.cornerCurve = .continuous
+        bgLayer.startPoint = CGPoint(x: 0.1, y: 1.0)
+        bgLayer.endPoint = CGPoint(x: 0.9, y: 0.0)
+        layer?.addSublayer(bgLayer)
+
+        borderLayer.fillColor = nil
+        layer?.addSublayer(borderLayer)
+
+        bottomGlowBar.startPoint = CGPoint(x: 0, y: 0.5)
+        bottomGlowBar.endPoint = CGPoint(x: 1, y: 0.5)
+        bottomGlowBar.cornerRadius = 1
+        layer?.addSublayer(bottomGlowBar)
+
+        iconView.translatesAutoresizingMaskIntoConstraints = false
+        iconView.widthAnchor.constraint(equalToConstant: 20).isActive = true
+        iconView.heightAnchor.constraint(equalToConstant: 20).isActive = true
+
+        letterLabel.font = PrismStyle.roundedFont(size: 16, weight: .semibold)
+        letterLabel.alignment = .center
+
+        let topRow = NSStackView(views: [iconView, letterLabel])
+        topRow.orientation = .horizontal
+        topRow.alignment = .centerY
+        topRow.spacing = 12
+
+        titleLabel.font = .systemFont(ofSize: 12, weight: .medium)
+        titleLabel.alignment = .center
+        titleLabel.lineBreakMode = .byTruncatingTail
+
+        var stackViews: [NSView] = [topRow, titleLabel]
+        if let subLabel {
+            subLabel.font = .systemFont(ofSize: 10, weight: .medium)
+            subLabel.alignment = .center
+            subLabel.lineBreakMode = .byTruncatingTail
+            stackViews.append(subLabel)
+        }
+
+        let col = NSStackView(views: stackViews)
+        col.orientation = .vertical
+        col.alignment = .centerX
+        col.spacing = subLabel == nil ? 4 : 1.5
+        col.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(col)
+
+        NSLayoutConstraint.activate([
+            col.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 4),
+            col.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4),
+            col.centerYAnchor.constraint(equalTo: centerYAnchor),
+        ])
+
+        setAccessibilityElement(true)
+        setAccessibilityRole(.button)
+        setAccessibilityEnabled(enabled)
+        applyVisualState(animated: false)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func accessibilityPerformPress() -> Bool { onTap(); return true }
+
+    override func layout() {
+        super.layout()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        bgLayer.frame = bounds
+        borderLayer.frame = bounds
+        let inset: CGFloat = isActive ? 0.7 : 0.5
+        borderLayer.path = CGPath(roundedRect: bounds.insetBy(dx: inset, dy: inset),
+                                  cornerWidth: 14 - inset, cornerHeight: 14 - inset, transform: nil)
+        let glowW = bounds.width * 0.76
+        bottomGlowBar.frame = CGRect(x: (bounds.width - glowW) / 2, y: 0.5, width: glowW, height: 2)
+        CATransaction.commit()
+    }
+
+    func setActive(_ active: Bool) {
+        guard isActive != active else { return }
+        isActive = active
+        applyVisualState(animated: !PrismStyle.reduceMotion)
+    }
+
+    func shake() {
+        guard let layer else { return }
+        if PrismStyle.reduceMotion {
+            let anim = CABasicAnimation(keyPath: "opacity")
+            anim.fromValue = 0.55
+            anim.toValue = 1.0
+            anim.duration = 0.10
+            layer.add(anim, forKey: "pulse")
+        } else {
+            let anim = CAKeyframeAnimation(keyPath: "transform.translation.x")
+            anim.values = [0, -3, 2, -2, 1, 0]
+            anim.duration = 0.18
+            anim.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            layer.add(anim, forKey: "shake")
+        }
+    }
+
+    private func applyVisualState(animated: Bool) {
+        let tone = MenuIconFactory.primaryTone(for: iconID)
+        let tint = tone.color(dark: dark)
+        let ray = tone.rayColor
+        let whiteIcon = isActive && dark && enabled
+
+        iconView.image = MenuIconFactory.prismIcon(iconID, size: 20, dimmed: !enabled,
+                                                   whiteOverride: whiteIcon, isDark: dark)
+
+        if !enabled {
+            letterLabel.textColor = PrismStyle.off(dark: dark).withAlphaComponent(0.85)
+            titleLabel.textColor = PrismStyle.off(dark: dark).withAlphaComponent(0.85)
+            subLabel?.textColor = PrismStyle.off(dark: dark).withAlphaComponent(0.75)
+        } else if isActive {
+            letterLabel.textColor = dark ? .white : PrismStyle.ink(dark: false)
+            titleLabel.textColor = dark ? .white : PrismStyle.ink(dark: false)
+            subLabel?.textColor = dark ? NSColor.white.withAlphaComponent(0.88) : PrismStyle.ink(dark: false).withAlphaComponent(0.85)
+        } else {
+            letterLabel.textColor = PrismStyle.muted(dark: dark)
+            titleLabel.textColor = PrismStyle.ink(dark: dark)
+            // 副标签在深浅实底上均 ≥ 4.5:1 对比度
+            subLabel?.textColor = dark ? PrismStyle.hex(0xB8D4EE) : PrismStyle.hex(0x36506E)
+        }
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(!animated)
+        CATransaction.setAnimationDuration(0.11)
+
+        if !enabled {
+            let bg = PrismStyle.wash(dark: dark)
+            bgLayer.colors = [bg.cgColor, bg.cgColor]
+            borderLayer.strokeColor = PrismStyle.line(dark: dark).cgColor
+            borderLayer.lineWidth = 1.0
+            bottomGlowBar.isHidden = true
+            layer?.shadowOpacity = 0
+            layer?.transform = CATransform3DIdentity
+        } else if isActive {
+            if dark {
+                bgLayer.colors = [
+                    ray.withAlphaComponent(0.42).cgColor,
+                    PrismStyle.hex(0x19264B, alpha: 0.92).cgColor,
+                    ray.withAlphaComponent(0.28).cgColor,
+                ]
+            } else {
+                bgLayer.colors = [
+                    NSColor.white.withAlphaComponent(0.92).cgColor,
+                    ray.withAlphaComponent(0.18).cgColor,
+                ]
+            }
+            borderLayer.strokeColor = (dark ? tint : ray.withAlphaComponent(0.88)).cgColor
+            borderLayer.lineWidth = PrismStyle.increaseContrast ? 2.0 : 1.25
+            bottomGlowBar.isHidden = PrismStyle.reduceTransparency
+            bottomGlowBar.colors = [
+                NSColor.clear.cgColor,
+                tint.cgColor,
+                NSColor.white.cgColor,
+                tint.cgColor,
+                NSColor.clear.cgColor,
+            ]
+            if !PrismStyle.reduceTransparency {
+                layer?.shadowColor = ray.cgColor
+                layer?.shadowRadius = 10
+                layer?.shadowOpacity = dark ? 0.42 : 0.28
+                layer?.shadowOffset = CGSize(width: 0, height: -3)
+            }
+            layer?.transform = PrismStyle.reduceMotion ? CATransform3DIdentity : CATransform3DMakeTranslation(0, 2, 0)
+        } else {
+            if dark {
+                bgLayer.colors = [
+                    PrismStyle.hex(0xD0EFFF, alpha: 0.14).cgColor,
+                    PrismStyle.hex(0xAABFFF, alpha: 0.06).cgColor,
+                    PrismStyle.hex(0xFFFFFF, alpha: 0.09).cgColor,
+                ]
+            } else {
+                bgLayer.colors = [
+                    NSColor.white.withAlphaComponent(0.82).cgColor,
+                    NSColor.white.withAlphaComponent(0.55).cgColor,
+                ]
+            }
+            borderLayer.strokeColor = (dark ? PrismStyle.line(dark: true) : PrismStyle.hex(0x405F8F, alpha: 0.18)).cgColor
+            borderLayer.lineWidth = 1.0
+            bottomGlowBar.isHidden = true
+            layer?.shadowOpacity = 0
+            layer?.transform = CATransform3DIdentity
+        }
+        CATransaction.commit()
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let tracking { removeTrackingArea(tracking) }
+        let area = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeAlways], owner: self)
+        addTrackingArea(area)
+        tracking = area
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        onHover()
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        if !PrismStyle.reduceMotion {
+            layer?.transform = CATransform3DMakeScale(0.98, 0.98, 1)
+        }
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        applyVisualState(animated: false)
+        if bounds.contains(convert(event.locationInWindow, from: nil)) {
+            onTap()
+        }
+    }
+}
+
+// MARK: - 内联列表行与小控件
+
+private func makeKeycapView(_ text: String, dark: Bool) -> NSView {
+    let box = NSView()
+    box.wantsLayer = true
+    box.layer?.cornerRadius = 5
+    box.layer?.backgroundColor = PrismStyle.wash(dark: dark).cgColor
+    box.layer?.borderColor = PrismStyle.line(dark: dark).cgColor
+    box.layer?.borderWidth = 1
+
+    let l = NSTextField(labelWithString: text)
+    l.font = PrismStyle.roundedFont(size: 11.5, weight: .semibold)
+    l.textColor = PrismStyle.ink(dark: dark)
+    l.alignment = .center
+    l.translatesAutoresizingMaskIntoConstraints = false
+    box.addSubview(l)
+    NSLayoutConstraint.activate([
+        box.widthAnchor.constraint(greaterThanOrEqualToConstant: 21),
+        box.heightAnchor.constraint(equalToConstant: 19),
+        l.leadingAnchor.constraint(equalTo: box.leadingAnchor, constant: 5),
+        l.trailingAnchor.constraint(equalTo: box.trailingAnchor, constant: -5),
+        l.centerYAnchor.constraint(equalTo: box.centerYAnchor),
+    ])
+    return box
+}
+
+private final class FooterUndoButton: NSView {
+    private let enabled: Bool
+    private let onTap: () -> Void
+
+    init(text: String, enabled: Bool, dark: Bool, onTap: @escaping () -> Void) {
+        self.enabled = enabled
+        self.onTap = onTap
+        super.init(frame: .zero)
+        let kbd = makeKeycapView("Z", dark: dark)
+        let l = NSTextField(labelWithString: text)
+        l.font = .systemFont(ofSize: 12)
+        l.textColor = enabled ? PrismStyle.muted(dark: dark) : PrismStyle.off(dark: dark).withAlphaComponent(0.75)
+        l.lineBreakMode = .byTruncatingMiddle
+        l.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
+        let row = NSStackView(views: [kbd, l])
+        row.orientation = .horizontal
+        row.alignment = .centerY
+        row.spacing = 6
+        row.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(row)
+        NSLayoutConstraint.activate([
+            row.topAnchor.constraint(equalTo: topAnchor),
+            row.bottomAnchor.constraint(equalTo: bottomAnchor),
+            row.leadingAnchor.constraint(equalTo: leadingAnchor),
+            row.trailingAnchor.constraint(equalTo: trailingAnchor),
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func mouseUp(with event: NSEvent) {
+        if enabled && bounds.contains(convert(event.locationInWindow, from: nil)) { onTap() }
+    }
+}
+
+private final class BackCircleButton: NSView {
+    private let onTap: () -> Void
+    private let dark: Bool
+    private var tracking: NSTrackingArea?
+
+    init(dark: Bool, onTap: @escaping () -> Void) {
+        self.dark = dark
+        self.onTap = onTap
+        super.init(frame: .zero)
+        wantsLayer = true
+        layer?.cornerRadius = 8
+        layer?.backgroundColor = PrismStyle.wash(dark: dark).cgColor
+        layer?.borderColor = PrismStyle.line(dark: dark).cgColor
+        layer?.borderWidth = 1
+
+        let iv = NSImageView(image: NSImage(systemSymbolName: "chevron.left", accessibilityDescription: "返回") ?? NSImage())
+        iv.contentTintColor = PrismStyle.ink(dark: dark)
+        iv.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(iv)
+        NSLayoutConstraint.activate([
+            iv.centerXAnchor.constraint(equalTo: centerXAnchor),
+            iv.centerYAnchor.constraint(equalTo: centerYAnchor),
+        ])
+        setAccessibilityElement(true)
+        setAccessibilityRole(.button)
+        setAccessibilityLabel("返回主面板")
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func accessibilityPerformPress() -> Bool { onTap(); return true }
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let tracking { removeTrackingArea(tracking) }
+        tracking = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeAlways], owner: self)
+        addTrackingArea(tracking!)
+    }
+    override func mouseEntered(with event: NSEvent) { layer?.backgroundColor = PrismStyle.mark(dark: dark).cgColor }
+    override func mouseExited(with event: NSEvent) { layer?.backgroundColor = PrismStyle.wash(dark: dark).cgColor }
+    override func mouseUp(with event: NSEvent) { if bounds.contains(convert(event.locationInWindow, from: nil)) { onTap() } }
+}
+
+private final class KeyBadgeButton: NSView {
+    private let onTap: () -> Void
+    init(text: String, dark: Bool, onTap: @escaping () -> Void) {
+        self.onTap = onTap
+        super.init(frame: .zero)
+        let kbd = makeKeycapView(text, dark: dark)
+        kbd.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(kbd)
+        NSLayoutConstraint.activate([
+            kbd.topAnchor.constraint(equalTo: topAnchor, constant: 4),
+            kbd.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -4),
+            kbd.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 4),
+            kbd.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4),
+        ])
+    }
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+    override func mouseUp(with event: NSEvent) { if bounds.contains(convert(event.locationInWindow, from: nil)) { onTap() } }
+}
+
+private final class SegmentChipButton: NSView {
+    private let onTap: () -> Void
+    init(title: String, active: Bool, dark: Bool, onTap: @escaping () -> Void) {
+        self.onTap = onTap
+        super.init(frame: .zero)
+        wantsLayer = true
+        layer?.cornerRadius = 7
+        layer?.backgroundColor = active ? PrismStyle.paper(dark: dark).cgColor : NSColor.clear.cgColor
+        if active {
+            layer?.borderColor = PrismStyle.glassLine(dark: dark).cgColor
+            layer?.borderWidth = 1
+        }
+        let l = NSTextField(labelWithString: title)
+        l.font = .systemFont(ofSize: 12, weight: active ? .semibold : .regular)
+        l.textColor = active ? PrismStyle.ink(dark: dark) : PrismStyle.muted(dark: dark)
+        l.alignment = .center
+        l.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(l)
+        NSLayoutConstraint.activate([
+            l.centerXAnchor.constraint(equalTo: centerXAnchor),
+            l.centerYAnchor.constraint(equalTo: centerYAnchor),
+        ])
+    }
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+    override func mouseUp(with event: NSEvent) { if bounds.contains(convert(event.locationInWindow, from: nil)) { onTap() } }
+}
+
+private final class ChoiceRowView: NSView {
+    private weak var detailField: NSTextField?
+    private weak var trailingField: NSTextField?
+
+    func updateEstimate(detail: String, trailing: String) {
+        detailField?.stringValue = detail
+        trailingField?.stringValue = trailing
+    }
+
+    private let onTap: () -> Void
+    private let dark: Bool
+    private let focused: Bool
+    private let disabled: Bool
+    private var tracking: NSTrackingArea?
+
+    init(number: Int,
+         title: String,
+         detail: String,
+         trailingText: String?,
+         trailingWarn: Bool,
+         checked: Bool,
+         focused: Bool,
+         disabled: Bool,
+         dark: Bool,
+         onTap: @escaping () -> Void) {
+        self.onTap = onTap
+        self.dark = dark
+        self.focused = focused
+        self.disabled = disabled
+        super.init(frame: .zero)
+        wantsLayer = true
+        layer?.cornerRadius = 11
+        layer?.cornerCurve = .continuous
+        applyBg(hovered: false)
+
+        let kbd = makeKeycapView("\(number)", dark: dark)
+        let t = NSTextField(labelWithString: title)
+        t.font = .systemFont(ofSize: 13, weight: .semibold)
+        t.textColor = disabled ? PrismStyle.off(dark: dark) : PrismStyle.ink(dark: dark)
+        t.lineBreakMode = .byTruncatingTail
+
+        let d = NSTextField(labelWithString: detail)
+        detailField = d
+        d.font = .systemFont(ofSize: 11)
+        d.textColor = PrismStyle.dim(dark: dark)
+        d.lineBreakMode = .byTruncatingMiddle
+
+        let textCol = NSStackView(views: [t, d])
+        textCol.orientation = .vertical
+        textCol.alignment = .leading
+        textCol.spacing = 2
+        textCol.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
+        var views: [NSView] = [kbd, textCol]
+        if let trailingText {
+            let tr = NSTextField(labelWithString: trailingText)
+            trailingField = tr
+            tr.font = .systemFont(ofSize: 11.5, weight: trailingWarn ? .semibold : .regular)
+            tr.textColor = trailingWarn ? PrismStyle.warn(dark: dark) : PrismStyle.muted(dark: dark)
+            tr.setContentHuggingPriority(.required, for: .horizontal)
+            views.append(tr)
+        }
+        if checked {
+            let chk = NSImageView(image: NSImage(systemSymbolName: "checkmark", accessibilityDescription: "已选") ?? NSImage())
+            chk.contentTintColor = PrismStyle.blue(dark: dark)
+            chk.setContentHuggingPriority(.required, for: .horizontal)
+            views.append(chk)
+        }
+
+        let row = NSStackView(views: views)
+        row.orientation = .horizontal
+        row.alignment = .centerY
+        row.spacing = 10
+        row.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(row)
+
+        NSLayoutConstraint.activate([
+            heightAnchor.constraint(equalToConstant: 49),
+            row.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
+            row.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
+            row.centerYAnchor.constraint(equalTo: centerYAnchor),
+        ])
+        setAccessibilityElement(true)
+        setAccessibilityRole(.button)
+        setAccessibilityLabel("\(number)，\(title)，\(detail)")
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func accessibilityPerformPress() -> Bool { onTap(); return true }
+
+    private func applyBg(hovered: Bool) {
+        if focused || hovered {
+            layer?.backgroundColor = PrismStyle.mark(dark: dark).cgColor
+            layer?.borderColor = PrismStyle.glassLine(dark: dark).cgColor
+            layer?.borderWidth = 1
+        } else {
+            layer?.backgroundColor = NSColor.clear.cgColor
+            layer?.borderWidth = 0
+        }
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let tracking { removeTrackingArea(tracking) }
+        tracking = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeAlways], owner: self)
+        addTrackingArea(tracking!)
+    }
+    override func mouseEntered(with event: NSEvent) { if !disabled { applyBg(hovered: true) } }
+    override func mouseExited(with event: NSEvent) { applyBg(hovered: false) }
+    override func mouseUp(with event: NSEvent) { if bounds.contains(convert(event.locationInWindow, from: nil)) { onTap() } }
+}
+
+private final class SearchResultRowView: NSView {
+    private let onTap: () -> Void
+    private let dark: Bool
+    private let focused: Bool
+    private var tracking: NSTrackingArea?
+
+    init(icon: NSImage, title: String, disabledReason: String?, shortcut: String, focused: Bool, dark: Bool, onTap: @escaping () -> Void) {
+        self.onTap = onTap
+        self.dark = dark
+        self.focused = focused
+        super.init(frame: .zero)
+        wantsLayer = true
+        layer?.cornerRadius = 10
+        layer?.backgroundColor = focused ? PrismStyle.mark(dark: dark).cgColor : NSColor.clear.cgColor
+
+        let iv = NSImageView(image: icon)
+        iv.translatesAutoresizingMaskIntoConstraints = false
+        iv.widthAnchor.constraint(equalToConstant: 18).isActive = true
+        iv.heightAnchor.constraint(equalToConstant: 18).isActive = true
+
+        let label = NSTextField(labelWithString: title)
+        label.font = .systemFont(ofSize: 13)
+        label.textColor = disabledReason == nil ? PrismStyle.ink(dark: dark) : PrismStyle.off(dark: dark)
+        label.lineBreakMode = .byTruncatingTail
+
+        var views: [NSView] = [iv, label]
+        if let disabledReason {
+            let reason = NSTextField(labelWithString: disabledReason)
+            reason.font = .systemFont(ofSize: 11)
+            reason.textColor = PrismStyle.dim(dark: dark)
+            reason.setContentHuggingPriority(.required, for: .horizontal)
+            views.append(reason)
+        }
+        views.append(makeKeycapView(shortcut, dark: dark))
+
+        let row = NSStackView(views: views)
+        row.orientation = .horizontal
+        row.alignment = .centerY
+        row.spacing = 8
+        row.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(row)
+
+        NSLayoutConstraint.activate([
+            heightAnchor.constraint(equalToConstant: 35),
+            row.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
+            row.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
+            row.centerYAnchor.constraint(equalTo: centerYAnchor),
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let tracking { removeTrackingArea(tracking) }
+        tracking = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeAlways], owner: self)
+        addTrackingArea(tracking!)
+    }
+    override func mouseEntered(with event: NSEvent) { layer?.backgroundColor = PrismStyle.mark(dark: dark).cgColor }
+    override func mouseExited(with event: NSEvent) { layer?.backgroundColor = focused ? PrismStyle.mark(dark: dark).cgColor : NSColor.clear.cgColor }
+    override func mouseUp(with event: NSEvent) { if bounds.contains(convert(event.locationInWindow, from: nil)) { onTap() } }
+}
+
+private final class PDFOrderRowView: NSView {
+    private let index: Int
+    private let total: Int
+    private let onSelect: () -> Void
+    private let onMove: (Int) -> Void
+    private let onDragReorder: (Int) -> Void
+    private var dragStartY: CGFloat?
+
+    init(index: Int,
+         total: Int,
+         info: PDFItemInfo,
+         focused: Bool,
+         dark: Bool,
+         onSelect: @escaping () -> Void,
+         onMove: @escaping (Int) -> Void,
+         onDragReorder: @escaping (Int) -> Void) {
+        self.index = index
+        self.total = total
+        self.onSelect = onSelect
+        self.onMove = onMove
+        self.onDragReorder = onDragReorder
+        super.init(frame: .zero)
+        wantsLayer = true
+        layer?.cornerRadius = 11
+        if focused {
+            layer?.backgroundColor = PrismStyle.mark(dark: dark).cgColor
+            layer?.borderColor = PrismStyle.glassLine(dark: dark).cgColor
+            layer?.borderWidth = 1
+        }
+
+        let grip = NSImageView(image: NSImage(systemSymbolName: "line.3.horizontal", accessibilityDescription: "拖动排序") ?? NSImage())
+        grip.contentTintColor = PrismStyle.dim(dark: dark)
+        let kbd = makeKeycapView("\(index + 1)", dark: dark)
+        let icon = NSImageView(image: NSWorkspace.shared.icon(forFile: info.url.path))
+        icon.translatesAutoresizingMaskIntoConstraints = false
+        icon.widthAnchor.constraint(equalToConstant: 26).isActive = true
+        icon.heightAnchor.constraint(equalToConstant: 32).isActive = true
+
+        let name = NSTextField(labelWithString: info.url.lastPathComponent)
+        name.font = .systemFont(ofSize: 13, weight: .semibold)
+        name.textColor = PrismStyle.ink(dark: dark)
+        name.lineBreakMode = .byTruncatingMiddle
+
+        let sizeStr = ByteCountFormatter.string(fromByteCount: info.fileSize, countStyle: .file)
+        let metaText: String
+        if info.isLocked {
+            metaText = "有密码保护 · \(sizeStr)"
+        } else if info.pageCount > 0 {
+            metaText = "\(info.pageCount) 页 · \(sizeStr)"
+        } else {
+            metaText = sizeStr
+        }
+        let meta = NSTextField(labelWithString: metaText)
+        meta.font = .systemFont(ofSize: 11.5)
+        meta.textColor = info.isLocked ? PrismStyle.warn(dark: dark) : PrismStyle.muted(dark: dark)
+
+        let textCol = NSStackView(views: [name, meta])
+        textCol.orientation = .vertical
+        textCol.alignment = .leading
+        textCol.spacing = 2
+        textCol.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
+        let upBtn = NSButton(image: NSImage(systemSymbolName: "chevron.up", accessibilityDescription: "上移") ?? NSImage(),
+                             target: self, action: #selector(movePDFUp))
+        upBtn.isBordered = false
+        upBtn.isEnabled = index > 0
+        upBtn.contentTintColor = index > 0 ? PrismStyle.ink(dark: dark) : PrismStyle.off(dark: dark).withAlphaComponent(0.35)
+
+        let downBtn = NSButton(image: NSImage(systemSymbolName: "chevron.down", accessibilityDescription: "下移") ?? NSImage(),
+                               target: self, action: #selector(movePDFDown))
+        downBtn.isBordered = false
+        downBtn.isEnabled = index < total - 1
+        downBtn.contentTintColor = index < total - 1 ? PrismStyle.ink(dark: dark) : PrismStyle.off(dark: dark).withAlphaComponent(0.35)
+
+        let row = NSStackView(views: [grip, kbd, icon, textCol, upBtn, downBtn])
+        row.orientation = .horizontal
+        row.alignment = .centerY
+        row.spacing = 8
+        row.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(row)
+
+        NSLayoutConstraint.activate([
+            heightAnchor.constraint(equalToConstant: 58),
+            row.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
+            row.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
+            row.centerYAnchor.constraint(equalTo: centerYAnchor),
+        ])
+
+        setAccessibilityElement(true)
+        setAccessibilityRole(.row)
+        setAccessibilityLabel("第 \(index + 1) 份，\(info.url.lastPathComponent)，\(metaText)")
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    @objc private func movePDFUp() { onMove(-1) }
+    @objc private func movePDFDown() { onMove(1) }
+
+    override func mouseDown(with event: NSEvent) {
+        dragStartY = event.locationInWindow.y
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        guard let startY = dragStartY else { return }
+        dragStartY = nil
+        let dy = startY - event.locationInWindow.y // 向下拖为正
+        let steps = Int((dy / (bounds.height + 3)).rounded())
+        if steps == 0 { onSelect(); return }
+        let target = min(max(index + steps, 0), total - 1)
+        if target != index { onDragReorder(target) }
+    }
+}
+
+/// 专用于 W 原位新建的输入框：尊重中文输入法候选窗口（hasMarkedText 时回车交给输入法）
+private final class IMEAwareTextField: NSTextField, NSTextFieldDelegate {
+    var onTextChange: ((String) -> Void)?
+    var onReturn: (() -> Void)?
+    var onEscape: (() -> Void)?
+    var onTab: (() -> Void)?
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        delegate = self
+    }
+
+    convenience init(string: String) {
+        self.init(frame: .zero)
+        stringValue = string
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    func selectStemOnly() {
+        guard let editor = currentEditor() as? NSTextView else {
+            selectText(nil)
+            return
+        }
+        let ext = (stringValue as NSString).pathExtension
+        let len = ext.isEmpty ? stringValue.utf16.count : max(0, stringValue.utf16.count - ext.utf16.count - 1)
+        editor.selectedRange = NSRange(location: 0, length: len)
+    }
+
+    func shake() {
+        guard let layer else { return }
+        let anim = CAKeyframeAnimation(keyPath: "transform.translation.x")
+        anim.values = [0, -3, 2, -2, 1, 0]
+        anim.duration = 0.18
+        layer.add(anim, forKey: "shake")
+    }
+
+    func controlTextDidChange(_ obj: Notification) {
+        onTextChange?(stringValue)
+    }
+
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+        // 输入法正在组合候选字时，回车与 Esc 交给输入法处理
+        if textView.hasMarkedText() { return false }
+        if commandSelector == #selector(NSResponder.insertNewline(_:)) {
+            onReturn?()
+            return true
+        }
+        if commandSelector == #selector(NSResponder.cancelOperation(_:)) {
+            onEscape?()
+            return true
+        }
+        if commandSelector == #selector(NSResponder.insertTab(_:)) {
+            onTab?()
+            return true
+        }
+        return false
+    }
+}

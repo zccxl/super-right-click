@@ -1,0 +1,317 @@
+import AppKit
+
+/// 右键的两种场合
+enum MenuScene: String, CaseIterable {
+    /// 右键文件或文件夹
+    case items
+    /// 右键文件夹（或桌面）的空白处
+    case background
+}
+
+struct MenuContext {
+    var scene: MenuScene
+    var config: AppConfig
+    var availableFolders: [FolderItem]?
+    var cutPaths: [String] = []
+    /// 当前可撤销操作的简短标题（nil 表示没有可撤销的操作）
+    var undoTitle: String?
+    var undoID: String?
+    /// 右键空白处：当前文件夹
+    var folder: URL?
+    /// 右键文件：选中的那些。空白处一律当作没有选中项，
+    /// 免得把「当前文件夹」本身剪切、移走甚至删掉
+    var selection: [URL] = []
+
+    /// 新建、粘贴、打开终端时用的文件夹：
+    /// 右键单个文件夹就是它自己，其余情况是选中项所在的文件夹
+    var workingFolder: URL? {
+        guard scene == .items else { return folder }
+        if selection.count == 1, Self.isFolder(selection[0]) { return selection[0] }
+        return selection.first?.deletingLastPathComponent() ?? folder
+    }
+
+    /// .app 之类看起来是一个文件的包不算文件夹
+    static func isFolder(_ url: URL) -> Bool {
+        let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .isPackageKey])
+        return values?.isDirectory == true && values?.isPackage != true
+    }
+}
+
+/// 菜单里的一行
+struct MenuEntry {
+    var title: String
+    var icon: NSImage
+    /// 有子菜单的行没有动作
+    var action: ActionInfo?
+    var submenu: [MenuEntry] = []
+
+    init(_ title: String, _ icon: NSImage, _ action: ActionInfo) {
+        self.title = title
+        self.icon = icon
+        self.action = action
+    }
+
+    init(_ title: String, _ icon: NSImage, submenu: [MenuEntry]) {
+        self.title = title
+        self.icon = icon
+        self.submenu = submenu
+    }
+}
+
+/// 右键菜单里有什么。真正的右键菜单和设置里的预览都从这里取，所以两边永远一致。
+enum MenuCatalog {
+    /// 设置里对一项功能的叫法
+    static func name(of module: String) -> String {
+        switch module {
+        case "newFile": return "新建文件"
+        case "openTerminal": return "用终端打开"
+        case "openEditor": return "用编辑器打开"
+        case "batchRename": return "批量改名"
+        case "media": return "图片和 PDF"
+        case "compress": return "压缩 / 解压"
+        case "copyFile": return "复制文件"
+        case "moveTo": return "移动到"
+        case "copyTo": return "复制到"
+        case "cutPaste": return "剪切 / 粘贴"
+        case "undo": return "撤销上一步"
+        case "delete": return "移到废纸篓 / 彻底删除"
+        case "quickFolders": return "常用目录"
+        case "tools": return "小工具"
+        default: return module
+        }
+    }
+
+    /// 这项功能会不会出现在这种场合的菜单里
+    static func appears(_ module: String, in scene: MenuScene) -> Bool {
+        switch module {
+        case "newFile", "openTerminal", "openEditor", "cutPaste", "undo", "tools": return true
+        case "quickFolders": return scene == .background
+        default: return scene == .items
+        }
+    }
+
+    /// 一项功能在菜单里占的行（可能是零行、一行或两行）。不管开关，开关由调用方判断
+    static func entries(for module: String, in context: MenuContext) -> [MenuEntry] {
+        guard appears(module, in: context.scene) else { return [] }
+        switch module {
+        case "newFile": return newFile(context)
+        case "openTerminal": return openTerminal(context)
+        case "openEditor": return openEditor(context)
+        case "batchRename": return batchRename(context)
+        case "media": return media(context)
+        case "compress": return compress(context)
+        case "copyFile": return copyFile(context)
+        case "moveTo": return moveTo(context)
+        case "copyTo": return copyTo(context)
+        case "cutPaste": return cutPaste(context)
+        case "undo": return undo(context)
+        case "delete": return delete(context)
+        case "quickFolders": return quickFolders(context)
+        case "tools": return tools(context)
+        default: return []
+        }
+    }
+
+    // MARK: - 各功能
+
+    private static func newFile(_ context: MenuContext) -> [MenuEntry] {
+        guard context.selection.count <= 1, let folder = context.workingFolder else { return [] }
+        return parent("新建文件", "newFile", context.config.templates.filter(\.isEnabled).map {
+            MenuEntry($0.title, MenuIconFactory.templateIcon(ext: $0.ext),
+                      ActionInfo(kind: .newFile, payload: $0.id, urls: [folder]))
+        })
+    }
+
+    private static func openTerminal(_ context: MenuContext) -> [MenuEntry] {
+        guard let folder = context.workingFolder else { return [] }
+        let items = apps("terminal", context, urls: [folder])
+        // 如果只有 1 个可用终端，直接一级展示；多个时置顶主力并在子菜单展示
+        if items.count == 1 {
+            let only = items[0]
+            return [MenuEntry("用 \(only.title) 打开", only.icon, only.action!)]
+        }
+        return parent("用终端打开", "openTerminal", items)
+    }
+
+    private static func openEditor(_ context: MenuContext) -> [MenuEntry] {
+        let urls = context.scene == .items ? context.selection : [context.folder].compactMap { $0 }
+        guard !urls.isEmpty else { return [] }
+        let items = apps("editor", context, urls: urls)
+        if items.count == 1 {
+            let only = items[0]
+            return [MenuEntry("用 \(only.title) 打开", only.icon, only.action!)]
+        }
+        return parent("用编辑器打开", "openEditor", items)
+    }
+
+    private static func apps(_ category: String, _ context: MenuContext, urls: [URL]) -> [MenuEntry] {
+        let primary = context.config.primaryApp(category: category)?.id
+        let enabled = context.config.openInApps.filter { $0.isEnabled && $0.category == category }
+        let sorted = enabled.sorted { a, b in
+            if a.id == primary { return true }
+            if b.id == primary { return false }
+            return false
+        }
+        return sorted.compactMap { app in
+            // 没装的 App 取不到图标，也就不出现在菜单里
+            MenuIconFactory.appIcon(bundleID: app.bundleID).map {
+                MenuEntry(app.name, $0, ActionInfo(kind: .openIn, payload: app.id, urls: urls))
+            }
+        }
+    }
+
+    private static func batchRename(_ context: MenuContext) -> [MenuEntry] {
+        guard !context.selection.isEmpty else { return [] }
+        return [MenuEntry("批量改名…", MenuIconFactory.functionIcon("batchRename"),
+                          ActionInfo(kind: .batchRename, urls: context.selection))]
+    }
+
+    private static func media(_ context: MenuContext) -> [MenuEntry] {
+        let imgs = MediaFileClassifier.images(in: context.selection)
+        let pdfs = MediaFileClassifier.pdfs(in: context.selection)
+        var sub: [MenuEntry] = []
+        if !imgs.isEmpty {
+            for preset in ImageProcessPreset.allCases {
+                let req = ImageConvertRequest(preset: preset)
+                let icon = preset == .compressStandard || preset == .compressSmall
+                    ? MenuIconFactory.symbol("arrow.down.right.and.arrow.up.left", MenuIconFactory.purple)
+                    : MenuIconFactory.symbol("photo", MenuIconFactory.indigo)
+                sub.append(MenuEntry(preset.title, icon,
+                                     ActionInfo(kind: .convertImages, payload: req.encodedPayload(), urls: imgs)))
+            }
+        }
+        if pdfs.count >= 2 {
+            sub.append(MenuEntry("合并为一份 PDF（\(pdfs.count) 份）",
+                                 MenuIconFactory.symbol("doc.on.doc", MenuIconFactory.purple),
+                                 ActionInfo(kind: .mergePDFs, urls: pdfs)))
+        }
+        return parent("图片和 PDF", "media", sub)
+    }
+
+    private static func compress(_ context: MenuContext) -> [MenuEntry] {
+        let urls = context.selection
+        guard !urls.isEmpty else { return [] }
+        var entries = [MenuEntry("压缩为 ZIP", MenuIconFactory.functionIcon("compress"),
+                                 ActionInfo(kind: .compress, urls: urls))]
+        let archives = MediaFileClassifier.zips(in: urls)
+        if !archives.isEmpty {
+            entries.append(MenuEntry("解压到文件夹", MenuIconFactory.symbol("archivebox", MenuIconFactory.orange),
+                                     ActionInfo(kind: .extract, urls: archives)))
+        }
+        return entries
+    }
+
+    private static func copyFile(_ context: MenuContext) -> [MenuEntry] {
+        guard !context.selection.isEmpty else { return [] }
+        return [MenuEntry("复制文件", MenuIconFactory.functionIcon("copyFile"),
+                          ActionInfo(kind: .copyFile, urls: context.selection))]
+    }
+
+    private static func moveTo(_ context: MenuContext) -> [MenuEntry] {
+        // 本来就在里面的文件夹不用再列出来；前 2 项按近期使用置顶
+        let parents = Set(context.selection.map { $0.deletingLastPathComponent().path })
+        let folders = destinations(context).filter { parents != [$0.path] }
+        return parent("移动到", "moveTo", rows(folders, .moveTo, context.selection))
+    }
+
+    private static func copyTo(_ context: MenuContext) -> [MenuEntry] {
+        parent("复制到", "copyTo", rows(destinations(context), .copyTo, context.selection))
+    }
+
+    private static func quickFolders(_ context: MenuContext) -> [MenuEntry] {
+        parent("常用目录", "quickFolders", rows(usableFolders(context), .openFolder, []))
+    }
+
+    private static func usableFolders(_ context: MenuContext) -> [FolderItem] {
+        context.availableFolders ?? context.config.orderedFoldersForQuickAccess()
+    }
+
+    /// 能放选中项的常用目录：文件夹不能放进它自己里面
+    private static func destinations(_ context: MenuContext) -> [FolderItem] {
+        guard !context.selection.isEmpty else { return [] }
+        return usableFolders(context).filter { folder in
+            !context.selection.contains { folder.path == $0.path || folder.path.hasPrefix($0.path + "/") }
+        }
+    }
+
+    private static func rows(_ folders: [FolderItem], _ kind: ActionKind, _ urls: [URL]) -> [MenuEntry] {
+        folders.map {
+            MenuEntry($0.name, MenuIconFactory.symbol("folder.fill", MenuIconFactory.folderBlue),
+                      ActionInfo(kind: kind, payload: $0.path, urls: urls))
+        }
+    }
+
+    private static func cutPaste(_ context: MenuContext) -> [MenuEntry] {
+        var entries: [MenuEntry] = []
+        if !context.selection.isEmpty {
+            entries.append(MenuEntry("剪切", MenuIconFactory.functionIcon("cutPaste"),
+                                     ActionInfo(kind: .cut, urls: context.selection)))
+        }
+        if let folder = context.workingFolder {
+            let movable = context.cutPaths.filter { path in
+                path != folder.path && !folder.path.hasPrefix(path + "/")
+                    && (path as NSString).deletingLastPathComponent != folder.path
+            }
+            if !movable.isEmpty {
+                entries.append(MenuEntry("粘贴到此处（\(movable.count) 项）",
+                                         MenuIconFactory.symbol("arrow.down.doc", MenuIconFactory.green),
+                                         ActionInfo(kind: .pasteHere, urls: [folder])))
+            }
+        }
+        if !context.cutPaths.isEmpty {
+            entries.append(MenuEntry("取消剪切", MenuIconFactory.symbol("arrow.uturn.backward", MenuIconFactory.gray),
+                                     ActionInfo(kind: .cancelCut)))
+        }
+        return entries
+    }
+
+    private static func undo(_ context: MenuContext) -> [MenuEntry] {
+        guard let title = context.undoTitle, !title.isEmpty else { return [] }
+        return [MenuEntry("撤销：\(title)", MenuIconFactory.functionIcon("undo"),
+                          ActionInfo(kind: .undo, payload: context.undoID))]
+    }
+
+    private static func delete(_ context: MenuContext) -> [MenuEntry] {
+        guard !context.selection.isEmpty else { return [] }
+        return [
+            MenuEntry("移到废纸篓", MenuIconFactory.functionIcon("delete"),
+                      ActionInfo(kind: .trash, urls: context.selection)),
+            MenuEntry("彻底删除…", MenuIconFactory.symbol("trash.slash", MenuIconFactory.red),
+                      ActionInfo(kind: .deleteForever, urls: context.selection)),
+        ]
+    }
+
+    private static func tools(_ context: MenuContext) -> [MenuEntry] {
+        let blue = MenuIconFactory.blue, gray = MenuIconFactory.gray
+        let showHidden = MenuEntry("切换显示隐藏文件", MenuIconFactory.symbol("eye", MenuIconFactory.orange),
+                                   ActionInfo(kind: .toggleHidden))
+        let targets = context.scene == .background ? [context.folder].compactMap { $0 } : context.selection
+        let copyPathEntries: [MenuEntry] = targets.isEmpty ? [] : [
+            MenuEntry(context.scene == .background ? "复制此文件夹路径" : "复制路径",
+                      MenuIconFactory.symbol("link", blue),
+                      submenu: PathCopyFormat.allCases.map { fmt in
+                          MenuEntry(fmt.title, MenuIconFactory.symbol("link", blue),
+                                    ActionInfo(kind: .copyPathFormatted, payload: fmt.rawValue, urls: targets))
+                      }),
+        ]
+        if context.scene == .background {
+            let info = targets.isEmpty ? [] : [
+                MenuEntry("此文件夹的信息", MenuIconFactory.symbol("info.circle", blue),
+                          ActionInfo(kind: .fileInfo, urls: targets)),
+            ]
+            return parent("小工具", "tools", copyPathEntries + info + [showHidden])
+        }
+        guard !targets.isEmpty else { return parent("小工具", "tools", [showHidden]) }
+        return parent("小工具", "tools", copyPathEntries + [
+            MenuEntry("复制文件名", MenuIconFactory.symbol("textformat", gray), ActionInfo(kind: .copyName, urls: targets)),
+            showHidden,
+            MenuEntry("选中项信息", MenuIconFactory.symbol("info.circle", blue), ActionInfo(kind: .fileInfo, urls: targets)),
+            MenuEntry("隐藏/取消隐藏选中项", MenuIconFactory.symbol("eye.slash", gray),
+                      ActionInfo(kind: .toggleHiddenItem, urls: targets)),
+        ])
+    }
+
+    private static func parent(_ title: String, _ module: String, _ submenu: [MenuEntry]) -> [MenuEntry] {
+        submenu.isEmpty ? [] : [MenuEntry(title, MenuIconFactory.functionIcon(module), submenu: submenu)]
+    }
+}

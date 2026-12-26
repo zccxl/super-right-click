@@ -1,0 +1,39 @@
+# 隐私与权限 · Privacy
+
+超右在 Mac 本机处理文件。应用无需注册账户，当前源码无遥测或崩溃上报服务。选择用其他应用打开文件、使用系统剪贴板或在云盘目录中操作时，相关系统服务和目标应用按各自的设置处理数据。
+
+## 什么时候会用到权限
+
+| 功能 | 用途 | 可以怎样选择 |
+| --- | --- | --- |
+| 访达扩展 | 显示右键菜单，向主程序传递用户选择的动作和文件路径 | 只用快捷面板时可以关闭扩展 |
+| 自动化 → 访达 | 打开快捷面板时读取选中项与当前目录，选中新文件，必要时请访达移动或恢复文件 | 拒绝后部分动作受限，仍可使用扩展直接提供的文件操作 |
+| 辅助功能 | 给访达发送按键，例如新建后进入改名、立即切换隐藏文件显示 | 可以手动改名。缺少权限时切换隐藏文件显示可能会重启访达 |
+| 文件与文件夹 | 读取或写入用户选择的受保护目录 | 按具体目录授权，或选择其他目录 |
+| 完整磁盘访问权限 | 部分受保护位置、从废纸篓移回时可能需要 | 可选。操作受阻时先检查文件读写和目录授权，也可以在访达里手动移回 |
+| 登录项 | 首次运行会尝试登记登录时自动启动，以便使用快捷键 | 在「超右 → 设置 → 通用」随时关闭 |
+
+「仍要打开」是 macOS 对特定下载应用的启动例外。文件权限控制程序运行之后可以访问的位置。可以在「系统设置 → 隐私与安全性」中检查和撤销已授予的权限。
+
+## 数据保存在什么地方
+
+- 主程序配置位于 `~/Library/Application Support/SuperRightClick/`。`config.json` 和 `config.backup.json` 保存目录、最近选择、模板正文、菜单、打开方式和快捷键等信息。解析异常时会保留带时间戳的配置副本。
+- 访达扩展在自己的沙盒偏好设置中缓存最近一次同步的配置（`lastConfig`），包括目录和模板。首次打开菜单时可以先显示缓存内容。扩展容器路径为 `~/Library/Containers/com.zxl.superrightclick.FinderExtension/`。
+- `cutboard.json` 暂存剪切文件的路径和文件身份信息。粘贴成功、取消剪切或重新剪切时更新或清除。部分失败的项目可能保留待重试，退出应用后仍可存在。
+- 撤销记录存于主程序内存，记录最近一笔可撤销操作。执行撤销、被新记录替换或退出应用时清除。原文件与输出仍保存在用户选择的文件系统位置。
+- 主程序日志位于 `~/Library/Logs/SuperRightClick/超右.log`。达到约 512 KiB 后轮换，另保留一份较早日志。扩展日志位于 `~/Library/Containers/com.zxl.superrightclick.FinderExtension/Data/Library/Logs/SuperRightClick/`。日志含时间、运行状态、进程号、端口和错误代码。旧版本日志可能含真实路径。反馈时请仅摘录必要内容并检查个人信息。
+- 复制路径、文件名或文件时使用系统剪贴板。剪贴板内容由系统管理。切换隐藏文件显示会修改访达偏好设置。
+
+## 本机通信
+
+沙盒中的访达扩展通过 IPv4 回环地址 `127.0.0.1` 与主程序交换菜单配置、选区路径、剪切状态、撤销标题和操作请求。主程序从 `48623–48640` 中选用一个可用端口。它在处理请求前核对连接所属进程以及扩展签名。实现见 [LocalChannel.swift](Shared/LocalChannel.swift) 和 [PeerCheck.swift](SuperRightClick/PeerCheck.swift)。
+
+## 删除本地数据
+
+在通用设置中关闭开机启动与访达扩展，等待文件操作完成后退出超右。将应用移到废纸篓。若要清除偏好、模板、剪切记录和日志，在访达「前往文件夹」中检查并移除上述专属目录。删配置前先另存需要保留的模板，系统剪贴板可通过复制另一段文本覆盖。
+
+## English
+
+Processing runs locally. There are no accounts, analytics or automatic crash uploads. The sandboxed Finder extension sends action requests and paths to the app over IPv4 loopback. The app checks the connecting process and its signature. Configured folders, templates, preferences and pending cuts persist in Application Support. The extension caches the last configuration in its sandbox preferences. The latest undo record lives in memory. Logs rotate locally. Remove private details before sharing excerpts, especially from older builds.
+
+Finder automation reads selections on demand. Accessibility supports Finder keystrokes. Full Disk Access is optional for protected locations and some Trash restores. On first launch the app attempts to register as a login item. To uninstall, disable login and the extension, finish pending operations, quit and remove the app. The paths above identify its local configuration and logs. External apps, cloud folders and the system clipboard follow their own settings.
