@@ -4,19 +4,34 @@
 
 # 超右 · SuperRightClick
 
-[English](README.en.md) · [使用与权限](PRIVACY.md) · [参与开发](CONTRIBUTING.md) · [更新记录](CHANGELOG.md)
+[English](README.en.md) · [官网](https://zccxl.github.io/super-right-click/?lang=zh) · [隐私与权限](PRIVACY.md) · [贡献指南](CONTRIBUTING.md) · [更新记录](CHANGELOG.md)
 
-在访达里选中文件，按 **⌥R**。接着按 `R` 预览批量改名，按 `F` 压缩图片或合并 PDF，按 `Z` 撤销最近一次支持撤销的操作。常用动作也可以从访达右键菜单打开。
+在访达中选中文件，按 **⌥R**。接着按 `R` 预览批量改名，按 `F` 压缩图片或合并 PDF，按 `Z` 撤销最近一笔支持的操作。常用动作也可以从右键菜单打开。
+
+**[下载 3.1.0 通用版 DMG](https://github.com/zccxl/super-right-click/releases/download/v3.1.0/SuperRightClick-3.1.0.dmg)** · [SHA-256 校验文件](https://github.com/zccxl/super-right-click/releases/download/v3.1.0/SuperRightClick-3.1.0.dmg.sha256) · [所有版本](https://github.com/zccxl/super-right-click/releases)
+
+支持 **macOS 14 及以上**、Apple Silicon 与 Intel。超右用 Swift、AppKit 和 SwiftUI 编写，文件处理在本机完成。界面跟随系统语言，支持简体中文和英文。
 
 <p align="center">
-  <img src="docs/quick-panel.png" width="532" alt="访达选中三张演示图片后，快捷面板突出显示 F 键，可转换或压缩图片">
+  <img src="docs/demo.gif" width="640" alt="真实操作演示：在快捷面板按 F 比较图片输出体积，将三张 PNG 转为 JPG，点击撤销后只保留原图">
 </p>
 
-超右用 Swift、AppKit 和 SwiftUI 编写。文件处理在本机进行。部署目标为 **macOS 14+**，可构建 Apple Silicon 和 Intel 通用应用，当前界面为简体中文。
+[查看静态快捷面板截图](docs/quick-panel.png)
 
-## 获取与安装
+## 安装 3.1.0
 
-当前公开的是基于 3.0.1 的源码。请按下方步骤编译，或查看 [Releases](https://github.com/zccxl/super-right-click/releases) 中已发布的安装包。GitHub 的 **Code → Download ZIP** 提供项目源码。
+安装包使用本地代码签名，未经 Apple 公证。下载使用无需开发者账号。部分 Mac 的安全策略可能会限制应用或访达扩展。
+
+1. 下载上面的 DMG 和校验文件，放到同一个文件夹。打开终端，进入该文件夹，运行下列命令并确认结果为 `OK`。
+
+   ```sh
+   shasum -a 256 -c SuperRightClick-3.1.0.dmg.sha256
+   ```
+
+2. 打开 DMG，将超右拖入「应用程序」，推出映像，再从「应用程序」启动。升级时，先等文件操作完成并退出旧版。
+3. 若 macOS 提示无法验证开发者，确认来源与校验值后，在「系统设置 → 隐私与安全性」中查看超右对应的「仍要打开」。如系统提供该选项，可只对超右确认打开，保留系统全局安全检查。若提示文件损坏或含有恶意软件，请停止安装并核对来源。[Apple 安装说明](https://support.apple.com/zh-cn/102445)
+4. 首次启动打开「使用入门」，按提示启用访达扩展，在临时文件夹里试一下右键。随时可以从菜单栏的「超右 → 设置 → 使用入门」回到这里。
+5. 在访达按 `⌥R`，首次使用时允许超右控制访达以读取选区。若看到重试提示，按 `R`。开机启动、辅助功能和完整磁盘访问权限均可按需开启。[权限用途与卸载](PRIVACY.md)
 
 ### 从源码运行
 
@@ -39,16 +54,6 @@ SIGN_IDENTITY="SuperRightClick Local" make install
 ```
 
 详见[本机签名、测试和打包](CONTRIBUTING.md)。
-
-### 安装本地签名的测试包
-
-如果某个版本提供了未经 Apple 公证的 DMG，请先核对发布来源与 SHA-256。将 DMG 和对应的 `.dmg.sha256` 放在同一目录，在该目录执行 `shasum -a 256 -c 文件名.dmg.sha256`，确认结果为 `OK`。
-
-1. 打开 DMG，将超右拖入「应用程序」，推出映像，再从「应用程序」启动超右。
-2. 如果 macOS 提示无法验证开发者，确认文件可信且完整后，前往「系统设置 → 隐私与安全性」，在系统提供该选项时点按超右对应的「仍要打开」。请保留系统全局安全检查。若提示文件已损坏或含有恶意软件，请停止安装并核对来源。[Apple 安装说明](https://support.apple.com/zh-cn/102445)
-3. 打开菜单栏的超右 → 设置 → 通用 → 访达扩展，按系统提示启用。回到访达，在临时文件夹中检查右键菜单。首次使用 ⌥R 时允许超右控制访达，授权完成后如果看到重试提示就按 `R`。
-
-本机签名的测试包在其他 Mac 上可能受到系统安全策略限制。主程序成功打开后，还需要单独验证访达菜单。**完整磁盘访问权限可选**，仅在访问受保护位置遇到限制时再考虑开启。[权限、日志与卸载](PRIVACY.md)
 
 ## 第一次试用
 

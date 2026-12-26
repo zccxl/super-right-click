@@ -4,19 +4,34 @@
 
 # SuperRightClick · 超右
 
-[简体中文](README.md) · [Privacy](PRIVACY.md) · [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md)
+[简体中文](README.md) · [Website](https://zccxl.github.io/super-right-click/?lang=en) · [Privacy](PRIVACY.md) · [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md)
 
 Select files in Finder and press **⌥R**. Press `R` to preview a batch rename, `F` to process images or merge PDFs, or `Z` to undo the last supported operation. Common actions also appear in the Finder context menu.
 
+**[Download 3.1.0 for Mac](https://github.com/zccxl/super-right-click/releases/download/v3.1.0/SuperRightClick-3.1.0.dmg)** · [SHA-256 checksum](https://github.com/zccxl/super-right-click/releases/download/v3.1.0/SuperRightClick-3.1.0.dmg.sha256) · [All releases](https://github.com/zccxl/super-right-click/releases)
+
+Requires **macOS 14 or later** on Apple Silicon or Intel. Built with Swift, AppKit and SwiftUI. File processing runs locally. The interface follows your system language and supports English and Simplified Chinese.
+
 <p align="center">
-  <img src="docs/quick-panel.png" width="532" alt="Quick panel with three sample images selected and F highlighted for conversion or compression">
+  <img src="docs/demo-en.gif" width="640" alt="Press F to compare estimated sizes, convert three PNGs to JPG and undo the conversion to keep only the original files">
 </p>
 
-The app runs file operations locally using Swift, AppKit and SwiftUI. It targets **macOS 14 or later** and builds for both Apple Silicon and Intel. The app UI is currently in Simplified Chinese.
+[View a still image of the Quick Panel](docs/quick-panel-en.png)
 
-## Get started
+## Install 3.1.0
 
-The public source is based on 3.0.1. Build from source below or check [Releases](https://github.com/zccxl/super-right-click/releases) for packaged builds when available. GitHub's **Code → Download ZIP** contains the source tree.
+The DMG contains a locally signed app without Apple notarization. You can use the download without a developer account. Some Macs restrict locally signed apps and Finder extensions.
+
+1. Save the DMG and its matching checksum file to the same directory. Open Terminal in that directory, run the following command and check for `OK`.
+
+   ```sh
+   shasum -a 256 -c SuperRightClick-3.1.0.dmg.sha256
+   ```
+
+2. Open the DMG, drag SuperRightClick to Applications, eject the image and launch it from Applications. When upgrading, let file operations finish and quit the previous version first.
+3. If macOS cannot verify the developer, check the source and checksum. Use **Open Anyway** for SuperRightClick in System Settings → Privacy & Security if offered. Keep system-wide protections enabled. Stop if macOS reports malware or a damaged app. [Apple’s installation guide](https://support.apple.com/en-us/102445)
+4. In **Getting Started**, enable the Finder extension. Try the context menu in a temporary folder. Reopen the guide at any time from the menu bar under SuperRightClick → Settings → Getting Started.
+5. Press `⌥R` in Finder and allow Finder automation when prompted to read the selection. Press `R` to retry if the prompt delayed the panel. Open at Login, Accessibility and Full Disk Access are optional. [Permissions and removal](PRIVACY.md)
 
 ### Build from source
 
@@ -39,16 +54,6 @@ SIGN_IDENTITY="SuperRightClick Local" make install
 ```
 
 See [local signing, testing and packaging](CONTRIBUTING.md).
-
-### Using a locally signed test build
-
-If a release provides an unnotarized DMG, verify the source first. Save the DMG and its matching `.dmg.sha256` file to the same directory. In that directory run `shasum -a 256 -c filename.dmg.sha256` with the actual filename and check for `OK`.
-
-1. Open the DMG, drag the app to Applications, eject the image and launch the app from Applications.
-2. If macOS cannot verify the developer, confirm the source and integrity, then use the app-specific **Open Anyway** option under System Settings → Privacy & Security if offered. Keep system-wide protections enabled. Stop if macOS reports malware or a damaged app. [Apple's installation guidance](https://support.apple.com/en-us/102445)
-3. Open the SuperRightClick menu bar item → Settings (设置) → General (通用) → Finder extension (访达扩展). Enable the extension and check the context menu in a temporary folder. Allow Finder automation when prompted for ⌥R. Press `R` to retry if the panel timed out during authorization.
-
-A local signature may be restricted by another Mac's security policy. Check Finder integration separately after the app opens. Full Disk Access is optional for some protected locations. [Permissions, storage and uninstalling](PRIVACY.md)
 
 ## Try it on sample files
 

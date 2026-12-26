@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>超右 SuperRightClick · 访达快捷面板与右键菜单</title>
+  <meta name="description" content="在访达中按 ⌥R，批量改名、转换图片、合并 PDF 和整理文件。免费开源，支持 Apple Silicon 和 Intel。">
+  <meta name="theme-color" content="#fcfcfe">
+  <meta property="og:title" content="超右 · SuperRightClick">
+  <meta property="og:description" content="A native Finder menu and keyboard shortcuts for macOS. Open source under MIT.">
+  <meta property="og:image" content="https://zccxl.github.io/super-right-click/quick-panel-en.png">
+  <link rel="icon" href="icon.png">
+  <link rel="stylesheet" href="style.css">
+  <script src="site.js" defer></script>
+</head>
+<body id="top">
+  <header class="wrap">
+    <a class="brand" href="#top"><img src="icon.png" width="46" height="46" alt="">SuperRightClick</a>
+    <nav>
+      <a href="#keys" data-en="Shortcuts">快捷键</a>
+      <a href="#install" data-en="Installation">安装指南</a>
+      <a href="https://github.com/zccxl/super-right-click">GitHub <span aria-hidden="true">↗</span></a>
+      <a class="language" href="?lang=en" lang="en">English</a>
+    </nav>
+  </header>
+
+  <main class="wrap">
+    <section class="hero">
+      <div class="intro">
+        <h1><span data-en="Select files.">选中文件，</span><br>
+          <span data-en="Press">按下</span> <span class="combo" aria-label="Option R"><kbd>⌥</kbd><kbd>R</kbd></span>
+        </h1>
+        <p data-en="Rename a batch, convert photos or merge PDFs in Finder. Use the keyboard or right-click. Your files stay on your Mac.">用超右在访达里批量改名、转换图片、合并 PDF。键盘和右键都能用，文件在 Mac 本机处理。</p>
+        <div class="actions">
+          <a class="primary" href="https://github.com/zccxl/super-right-click/releases/download/v3.1.0/SuperRightClick-3.1.0.dmg">
+            <span class="download-icon" aria-hidden="true">↓</span><span data-en="Download for Mac">免费下载 Mac 版</span>
+          </a>
+          <a class="guide" href="#install"><span data-en="First launch">首次打开</span> <span aria-hidden="true">↓</span></a>
+        </div>
+        <p class="requirements">v3.1.0 &nbsp;·&nbsp; macOS 14+ &nbsp;·&nbsp; Apple Silicon &amp; Intel</p>
+        <p class="note" data-en="Locally signed. This release has not been notarized by Apple.">本地签名版本，未经 Apple 公证。</p>
+      </div>
+      <figure class="stage">
+        <img class="panel" src="quick-panel.png" alt="超右快捷面板，选中三张图片后突出显示 F 键" width="1064" height="992">
+        <img class="demo" hidden alt="将三张 PNG 转为 JPG，再撤销转换" width="840" height="728">
+        <button class="play" type="button" hidden>
+          <span class="play-icon" aria-hidden="true"></span>
+          <span class="play-label">播放演示</span>
+        </button>
+        <noscript><a href="demo.gif">查看演示 GIF · Watch demo</a></noscript>
+      </figure>
+    </section>
+
+    <section class="section" id="keys">
+      <div class="heading">
+        <h2 data-en="Inside the panel">面板快捷键</h2>
+        <p data-en="Press Option + R in Finder, then tap a key. Press Space to search or Esc to close.">在访达中按 ⌥R 打开面板，再按对应的键。按空格搜索动作，按 Esc 收起面板。</p>
+      </div>
+      <dl class="shortcuts">
+        <div>
+          <dt><kbd>W</kbd><span data-en="New file">新建文件</span></dt>
+          <dd data-en="Name a file and choose a template, including Markdown and Office.">输入文件名，选择 Markdown、Office 或自定义模板。</dd>
+        </div>
+        <div>
+          <dt><kbd>R</kbd><span data-en="Batch rename">批量改名</span></dt>
+          <dd data-en="Replace text, add a prefix or number a series. Preview conflicts before applying.">替换文字、加前后缀或编号，在预览里检查重名。</dd>
+        </div>
+        <div>
+          <dt><kbd>F</kbd><span data-en="Images &amp; PDF">图片与 PDF</span></dt>
+          <dd data-en="Compare image sizes before converting, or drag PDFs into merge order.">查看图片转换后的预估体积，或拖动多份 PDF 排序合并。</dd>
+        </div>
+        <div>
+          <dt><kbd>Q</kbd><span data-en="Copy path">复制路径</span></dt>
+          <dd data-en="Choose a full path, a short home path, shell escaping or a Markdown link.">选择完整路径、主目录简写、终端转义或 Markdown 链接。</dd>
+        </div>
+        <div>
+          <dt><kbd>S</kbd><kbd>C</kbd><kbd>G</kbd><span data-en="Favorites">常用目录</span></dt>
+          <dd data-en="Move, copy or open a folder. Keys 1–5 move files to recent and pinned folders.">移动、复制或打开目录。按 1–5 直接移到最近或固定目录。</dd>
+        </div>
+        <div>
+          <dt><kbd>Z</kbd><span data-en="Undo">撤销上一步</span></dt>
+          <dd data-en="Undo the latest supported action before quitting. Permanent deletion is final.">退出前可撤销最近一笔支持的操作。彻底删除无法撤销。</dd>
+        </div>
+      </dl>
+    </section>
+
+    <section class="section" id="install">
+      <div class="heading">
+        <h2 data-en="Installation">安装指南</h2>
+        <p data-en="Free under the MIT license. You can use the DMG without a developer account.">超右采用 MIT 许可证，免费开源。使用安装包无需开发者账号。</p>
+        <a class="inline" href="https://github.com/zccxl/super-right-click/releases/tag/v3.1.0"><span data-en="Release notes and downloads">发布说明与下载</span> ↗</a>
+      </div>
+      <ol>
+        <li>
+          <h3 data-en="Verify the download">校验安装包</h3>
+          <p><span data-en="Save both files to one folder. Open Terminal in that folder and check for OK.">将 DMG 和校验文件保存到同一文件夹。在该目录打开终端，运行下方命令，确认结果为 OK。</span>
+            <a class="inline" href="https://github.com/zccxl/super-right-click/releases/download/v3.1.0/SuperRightClick-3.1.0.dmg.sha256" data-en="Download SHA-256">下载 SHA-256</a>
+          </p>
+          <code>shasum -a 256 -c SuperRightClick-3.1.0.dmg.sha256</code>
+        </li>
+        <li>
+          <h3 data-en="Drag the app to Applications">拖入「应用程序」</h3>
+          <p data-en="Open the DMG, drag SuperRightClick to Applications, eject the image and open the app from Applications.">打开 DMG，将超右拖入「应用程序」，推出映像，再从「应用程序」启动超右。</p>
+          <p><span data-en="If macOS cannot verify the developer, check the source and checksum. In System Settings → Privacy &amp; Security, choose Open Anyway for SuperRightClick if offered. Some Macs restrict locally signed apps and extensions.">若 macOS 无法验证开发者，核对来源和校验值后，在「系统设置 → 隐私与安全性」中查看超右对应的「仍要打开」。部分 Mac 的策略会限制本地签名的应用或扩展。</span>
+          <a class="inline" id="apple" href="https://support.apple.com/zh-cn/102445" data-en="Apple’s guide">Apple 说明</a></p>
+        </li>
+        <li>
+          <h3 data-en="Enable the Finder extension">启用访达扩展</h3>
+          <p data-en="Use Getting Started to enable the Finder extension for right-click actions. Select a file in Finder and press Option + R. Allow Finder control to read the selection. Press R to retry if prompted.">在「使用入门」中启用访达扩展，即可使用右键菜单。在访达选中文件，按 ⌥R，按提示允许超右控制访达以读取选中项。若面板提示重试，按 R。</p>
+          <p><span data-en="Open at Login, Accessibility and Full Disk Access are optional.">开机启动、辅助功能和完整磁盘访问权限均可按需开启。</span>
+          <a class="inline" href="https://github.com/zccxl/super-right-click/blob/main/PRIVACY.md" data-en="Privacy &amp; permissions">隐私与权限</a></p>
+        </li>
+      </ol>
+    </section>
+  </main>
+  <footer class="wrap">
+    <span>© 2026 zccxl</span>
+    <a href="https://github.com/zccxl/super-right-click/blob/main/LICENSE">MIT License</a>
+    <a href="https://github.com/zccxl/super-right-click/issues/new/choose" data-en="Feedback">问题反馈</a>
+    <a href="https://github.com/zccxl/super-right-click/blob/main/CONTRIBUTING.md" data-en="Contribute">参与开发</a>
+  </footer>
+</body>
+</html>
