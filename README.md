@@ -4,7 +4,7 @@
 
 # 超右 · SuperRightClick
 
-[English](README.en.md) · [官网](https://zccxl.github.io/super-right-click/?lang=zh) · [隐私与权限](PRIVACY.md) · [贡献指南](CONTRIBUTING.md) · [更新记录](CHANGELOG.md)
+[English](README.en.md) · [官网](https://zccxl.github.io/super-right-click/) · [隐私与权限](PRIVACY.md) · [贡献指南](CONTRIBUTING.md) · [更新记录](CHANGELOG.md)
 
 在访达中选中文件，按 **⌥R**。接着按 `R` 预览批量改名，按 `F` 压缩图片或合并 PDF，按 `Z` 撤销最近一笔支持的操作。常用动作也可以从右键菜单打开。
 

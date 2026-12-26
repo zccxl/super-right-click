@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SuperRightClick · Finder shortcuts and context menu for Mac</title>
+  <meta name="description" content="Press Option + R in Finder to batch rename files, convert images, merge PDFs and undo changes on Mac. Free, open source and local on Apple Silicon and Intel.">
+  <meta name="theme-color" content="#fcfcfe">
+  <link rel="canonical" href="https://zccxl.github.io/super-right-click/en/">
+  <link rel="alternate" hreflang="zh-Hans" href="https://zccxl.github.io/super-right-click/">
+  <link rel="alternate" hreflang="en" href="https://zccxl.github.io/super-right-click/en/">
+  <link rel="alternate" hreflang="x-default" href="https://zccxl.github.io/super-right-click/">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="SuperRightClick">
+  <meta property="og:locale" content="en_US">
+  <meta property="og:url" content="https://zccxl.github.io/super-right-click/en/">
+  <meta property="og:title" content="SuperRightClick · Finder shortcuts and context menu for Mac">
+  <meta property="og:description" content="Press Option + R in Finder to batch rename files, convert images, merge PDFs and undo changes on Mac. Free, open source and local on Apple Silicon and Intel.">
+  <meta property="og:image" content="https://zccxl.github.io/super-right-click/root-en.jpg">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="SuperRightClick Quick Panel in Finder, opened with Option + R">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="SuperRightClick · Finder shortcuts and context menu for Mac">
+  <meta name="twitter:description" content="Press Option + R in Finder to batch rename files, convert images, merge PDFs and undo changes on Mac. Free, open source and local on Apple Silicon and Intel.">
+  <meta name="twitter:image" content="https://zccxl.github.io/super-right-click/root-en.jpg">
+  <meta name="twitter:image:alt" content="SuperRightClick Quick Panel in Finder, opened with Option + R">
+  <link rel="icon" href="../icon.png">
+  <link rel="stylesheet" href="../style.css">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "SoftwareApplication",
+    "url": "https://zccxl.github.io/super-right-click/en/",
+    "description": "Press Option + R in Finder to batch rename files, convert images, merge PDFs and undo changes on Mac. Free, open source and local on Apple Silicon and Intel.",
+    "image": "https://zccxl.github.io/super-right-click/root-en.jpg",
+    "inLanguage": "en",
+    "name": "SuperRightClick",
+    "alternateName": "超右",
+    "operatingSystem": "macOS 14+",
+    "applicationCategory": "UtilitiesApplication",
+    "softwareVersion": "3.1.0",
+    "license": "https://github.com/zccxl/super-right-click/blob/main/LICENSE",
+    "offers": {
+      "@type": "Offer",
+      "price": "0",
+      "priceCurrency": "USD"
+    },
+    "downloadUrl": "https://github.com/zccxl/super-right-click/releases/download/v3.1.0/SuperRightClick-3.1.0.dmg"
+  }
+  </script>
+  <script src="../site.js" defer></script>
+</head>
+<body id="top">
+  <header class="wrap">
+    <a class="brand" href="#top"><img src="../icon.png" width="46" height="46" alt="">SuperRightClick</a>
+    <nav>
+      <a href="#keys">Shortcuts</a>
+      <a href="#guides">Guides</a>
+      <a href="#install">Installation</a>
+      <a href="https://github.com/zccxl/super-right-click">GitHub <span aria-hidden="true">↗</span></a>
+      <a class="language" href="../" lang="zh-Hans">中文</a>
+    </nav>
+  </header>
+
+  <main class="wrap">
+    <section class="hero">
+      <div class="intro">
+        <h1><span>Select files.</span><br>
+          <span>Press</span> <span class="combo" aria-label="Option R"><kbd>⌥</kbd><kbd>R</kbd></span>
+        </h1>
+        <p>Rename a batch, convert photos or merge PDFs in Finder. Use the keyboard or right-click. Your files stay on your Mac.</p>
+        <div class="actions">
+          <a class="primary" href="https://github.com/zccxl/super-right-click/releases/download/v3.1.0/SuperRightClick-3.1.0.dmg">
+            <span class="download-icon" aria-hidden="true">↓</span><span>Download for Mac</span>
+          </a>
+          <a class="guide" href="#install"><span>First launch</span> <span aria-hidden="true">↓</span></a>
+        </div>
+        <p class="requirements">v3.1.0 &nbsp;·&nbsp; macOS 14+ &nbsp;·&nbsp; Apple Silicon &amp; Intel</p>
+        <p class="note">Locally signed. This release has not been notarized by Apple.</p>
+      </div>
+      <figure class="stage">
+        <img class="panel" src="../quick-panel-en.png" alt="Quick Panel highlights F for three selected images" width="1184" height="992">
+        <img class="demo" data-src="../demo-en.gif" hidden alt="Convert three PNGs to JPG and undo the conversion" width="840" height="728">
+        <button class="play" type="button" hidden>
+          <span class="play-icon" aria-hidden="true"></span>
+          <span class="play-label">Watch demo</span>
+        </button>
+        <noscript><a href="../demo-en.gif">Watch demo GIF</a></noscript>
+      </figure>
+    </section>
+
+    <section class="section" id="keys">
+      <div class="heading">
+        <h2>Inside the panel</h2>
+        <p>Press Option + R in Finder, then tap a key. Press Space to search or Esc to close.</p>
+      </div>
+      <dl class="shortcuts">
+        <div>
+          <dt><kbd>W</kbd><span>New file</span></dt>
+          <dd>Name a file and choose a template, including Markdown and Office.</dd>
+        </div>
+        <div>
+          <dt><kbd>R</kbd><span>Batch rename</span></dt>
+          <dd>Replace text, add a prefix or number a series. Preview conflicts before applying.</dd>
+        </div>
+        <div>
+          <dt><kbd>F</kbd><span>Images &amp; PDF</span></dt>
+          <dd>Compare image sizes before converting, or drag PDFs into merge order.</dd>
+        </div>
+        <div>
+          <dt><kbd>Q</kbd><span>Copy path</span></dt>
+          <dd>Choose a full path, a short home path, shell escaping or a Markdown link.</dd>
+        </div>
+        <div>
+          <dt><kbd>S</kbd><kbd>C</kbd><kbd>G</kbd><span>Favorites</span></dt>
+          <dd>Move, copy or open a folder. Keys 1–5 move files to recent and pinned folders.</dd>
+        </div>
+        <div>
+          <dt><kbd>Z</kbd><span>Undo</span></dt>
+          <dd>Undo the latest supported action before quitting. Permanent deletion is final.</dd>
+        </div>
+      </dl>
+    </section>
+
+    <section class="section" id="guides">
+      <div class="heading">
+        <h2>Finder guides</h2>
+        <p>Follow the examples to check filenames, image sizes and page counts before saving.</p>
+      </div>
+      <div class="guide-links">
+        <a href="guides/batch-rename/">Add a prefix and numbers <span aria-hidden="true">→</span></a>
+        <a href="guides/image-converter/">Compare image sizes <span aria-hidden="true">→</span></a>
+        <a href="guides/merge-pdf/">Reorder and merge PDFs <span aria-hidden="true">→</span></a>
+      </div>
+    </section>
+
+    <section class="section" id="install">
+      <div class="heading">
+        <h2>Installation</h2>
+        <p>Free under the MIT license. You can use the DMG without a developer account.</p>
+        <a class="inline" href="https://github.com/zccxl/super-right-click/releases/tag/v3.1.0"><span>Release notes and downloads</span> ↗</a>
+      </div>
+      <ol>
+        <li>
+          <h3>Verify the download</h3>
+          <p><span>Save both files to one folder. Open Terminal in that folder and check for OK.</span>
+            <a class="inline" href="https://github.com/zccxl/super-right-click/releases/download/v3.1.0/SuperRightClick-3.1.0.dmg.sha256">Download SHA-256</a>
+          </p>
+          <code>shasum -a 256 -c SuperRightClick-3.1.0.dmg.sha256</code>
+        </li>
+        <li>
+          <h3>Drag the app to Applications</h3>
+          <p>Open the DMG, drag SuperRightClick to Applications, eject the image and open the app from Applications.</p>
+          <p><span>If macOS cannot verify the developer, check the source and checksum. In System Settings → Privacy &amp; Security, choose Open Anyway for SuperRightClick if offered. Some Macs restrict locally signed apps and extensions.</span>
+          <a class="inline" id="apple" href="https://support.apple.com/en-us/102445">Apple’s guide</a></p>
+        </li>
+        <li>
+          <h3>Enable the Finder extension</h3>
+          <p>Use Getting Started to enable the Finder extension for right-click actions. Select a file in Finder and press Option + R. Allow Finder control to read the selection. Press R to retry if prompted.</p>
+          <p><span>Open at Login, Accessibility and Full Disk Access are optional.</span>
+          <a class="inline" href="https://github.com/zccxl/super-right-click/blob/main/PRIVACY.md">Privacy &amp; permissions</a></p>
+        </li>
+      </ol>
+    </section>
+  </main>
+  <footer class="wrap">
+    <span>© 2026 zccxl</span>
+    <a href="https://github.com/zccxl/super-right-click/blob/main/LICENSE">MIT License</a>
+    <a href="https://github.com/zccxl/super-right-click/issues/new/choose">Feedback</a>
+    <a href="https://github.com/zccxl/super-right-click/blob/main/CONTRIBUTING.md">Contribute</a>
+  </footer>
+</body>
+</html>

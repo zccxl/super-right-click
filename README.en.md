@@ -4,7 +4,7 @@
 
 # SuperRightClick · 超右
 
-[简体中文](README.md) · [Website](https://zccxl.github.io/super-right-click/?lang=en) · [Privacy](PRIVACY.md) · [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md)
+[简体中文](README.md) · [Website](https://zccxl.github.io/super-right-click/en/) · [Privacy](PRIVACY.md) · [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md)
 
 Select files in Finder and press **⌥R**. Press `R` to preview a batch rename, `F` to process images or merge PDFs, or `Z` to undo the last supported operation. Common actions also appear in the Finder context menu.
 

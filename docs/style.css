@@ -249,3 +249,62 @@ footer span { margin-right: auto }
   .requirements { font-size: 11px }
   .play { padding-block: 6px }
 }
+
+.guide-links {
+  display: grid;
+  align-content: start;
+}
+.guide-links a {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 20px;
+  padding: 21px 0;
+  border-bottom: 1px solid var(--rule);
+  font-size: clamp(19px, 2vw, 24px);
+  font-weight: 600;
+  letter-spacing: -.025em;
+}
+.guide-links a:first-child { padding-top: 0 }
+.guide-links a:last-child { border: 0; padding-bottom: 0 }
+.guide-links span { color: var(--link) }
+.lesson {
+  display: grid;
+  grid-template-columns: 43fr 50fr;
+  gap: 7%;
+  align-items: center;
+  padding: 50px 0 76px;
+}
+.lesson h1 {
+  margin: 26px 0 22px;
+  font-size: clamp(45px, 4.6vw, 66px);
+  text-wrap: balance;
+}
+.lesson h1 span { display: block }
+.lesson p { font-size: 19px; color: var(--copy); line-height: 1.75; overflow-wrap: anywhere }
+.lesson figure > a {
+  display: grid;
+  place-items: center;
+  background: #868cef url(prism.webp) center / cover;
+  border-radius: 24px;
+  padding: 5%;
+}
+.lesson img { display: block; width: 100%; height: auto; max-height: 495px; object-fit: contain }
+.lesson figcaption { margin-top: 10px; font-size: 13px; text-align: center; color: var(--copy) }
+.more h2 { font-size: clamp(23px, 2.2vw, 30px); line-height: 1.35 }
+@media (min-width: 941px) {
+  .more { grid-template-columns: 52fr 40fr }
+}
+@media (max-width: 760px) {
+  .lesson { grid-template-columns: 1fr; gap: 28px; padding-block: 26px 44px }
+  .lesson h1 { margin-block: 18px; font-size: clamp(32px, 9vw, 50px) }
+  .lesson p { font-size: 17px }
+  .lesson figure > a { border-radius: 16px }
+  .lesson .inline { font-size: 15px }
+  .guide-links a { padding-block: 17px }
+}
+@media (max-width: 390px) {
+  article, .lesson > *, .section > * { min-width: 0 }
+  article p { overflow-wrap: anywhere }
+  nav a[href="../../#install"] { display: none }
+}

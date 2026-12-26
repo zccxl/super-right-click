@@ -1,27 +1,22 @@
-const requested = new URLSearchParams(location.search).get("lang");
-const english = requested === "en" || (requested !== "zh" && !navigator.language.startsWith("zh"));
+const english = document.documentElement.lang === "en";
+const url = new URL(location.href);
+const requested = url.searchParams.get("lang");
+
+// Keep links shared before the English site moved to /en/ working.
+if (requested === "en" || requested === "zh") {
+  url.searchParams.delete("lang");
+  if ((requested === "en") !== english) {
+    url.pathname = new URL(document.querySelector(".language").href).pathname;
+    location.replace(url);
+  } else {
+    history.replaceState(null, "", url);
+  }
+}
+
 const panel = document.querySelector(".panel");
 const demo = document.querySelector(".demo");
 const play = document.querySelector(".play");
 const label = document.querySelector(".play-label");
-
-if (english) {
-  document.documentElement.lang = "en";
-  document.title = "SuperRightClick · Finder shortcuts and context menu for Mac";
-  document.querySelector('meta[name="description"]').content =
-    "Batch rename, convert images and merge PDFs in Finder. Free and open source for Apple Silicon and Intel Macs.";
-  for (const element of document.querySelectorAll("[data-en]")) {
-    element.textContent = element.dataset.en;
-  }
-  const language = document.querySelector(".language");
-  language.href = "?lang=zh";
-  language.lang = "zh-Hans";
-  language.textContent = "中文";
-  panel.src = "quick-panel-en.png";
-  panel.alt = "Quick Panel with F highlighted for three selected images";
-  demo.alt = "Convert three PNGs to JPG, then undo the conversion";
-  document.querySelector("#apple").href = "https://support.apple.com/en-us/102445";
-}
 
 const playText = english ? "Watch demo" : "播放演示";
 const stopText = english ? "Stop" : "停止";
@@ -46,7 +41,7 @@ play.addEventListener("click", () => {
   playing = true;
   play.classList.add("playing");
   label.textContent = stopText;
-  demo.src = english ? "demo-en.gif" : "demo.gif";
+  demo.src = demo.dataset.src;
 });
 demo.addEventListener("load", () => {
   if (!playing) return;
