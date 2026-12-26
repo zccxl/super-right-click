@@ -8,7 +8,7 @@
 
 在访达中选中文件，按 **⌥R**。接着按 `R` 预览批量改名，按 `F` 压缩图片或合并 PDF，按 `Z` 撤销最近一笔支持的操作。常用动作也可以从右键菜单打开。
 
-**[下载 3.1.0 通用版 DMG](https://github.com/zccxl/super-right-click/releases/download/v3.1.0/SuperRightClick-3.1.0.dmg)** · [SHA-256 校验文件](https://github.com/zccxl/super-right-click/releases/download/v3.1.0/SuperRightClick-3.1.0.dmg.sha256) · [所有版本](https://github.com/zccxl/super-right-click/releases)
+**[下载 3.1.1 通用版 DMG](https://github.com/zccxl/super-right-click/releases/download/v3.1.1/SuperRightClick-3.1.1.dmg)** · [SHA-256 校验文件](https://github.com/zccxl/super-right-click/releases/download/v3.1.1/SuperRightClick-3.1.1.dmg.sha256) · [所有版本](https://github.com/zccxl/super-right-click/releases)
 
 支持 **macOS 14 及以上**、Apple Silicon 与 Intel。超右用 Swift、AppKit 和 SwiftUI 编写，文件处理在本机完成。界面跟随系统语言，支持简体中文和英文。
 
@@ -18,20 +18,24 @@
 
 [查看静态快捷面板截图](docs/quick-panel.png)
 
-## 安装 3.1.0
+## 安装 3.1.1
 
 安装包使用本地代码签名，未经 Apple 公证。下载使用无需开发者账号。部分 Mac 的安全策略可能会限制应用或访达扩展。
 
 1. 下载上面的 DMG 和校验文件，放到同一个文件夹。打开终端，进入该文件夹，运行下列命令并确认结果为 `OK`。
 
    ```sh
-   shasum -a 256 -c SuperRightClick-3.1.0.dmg.sha256
+   shasum -a 256 -c SuperRightClick-3.1.1.dmg.sha256
    ```
 
 2. 打开 DMG，将超右拖入「应用程序」，推出映像，再从「应用程序」启动。升级时，先等文件操作完成并退出旧版。
 3. 若 macOS 提示无法验证开发者，确认来源与校验值后，在「系统设置 → 隐私与安全性」中查看超右对应的「仍要打开」。如系统提供该选项，可只对超右确认打开，保留系统全局安全检查。若提示文件损坏或含有恶意软件，请停止安装并核对来源。[Apple 安装说明](https://support.apple.com/zh-cn/102445)
 4. 首次启动打开「使用入门」，按提示启用访达扩展，在临时文件夹里试一下右键。随时可以从菜单栏的「超右 → 设置 → 使用入门」回到这里。
 5. 在访达按 `⌥R`，首次使用时允许超右控制访达以读取选区。若看到重试提示，按 `R`。开机启动、辅助功能和完整磁盘访问权限均可按需开启。[权限用途与卸载](PRIVACY.md)
+
+### 检查更新
+
+在菜单栏点击「检查更新…」，或打开「设置 → 通用 → 软件更新」。自动检查默认关闭，开启后每 24 小时最多检查一次 GitHub 正式版。发现新版时菜单栏图标会出现提示点。可以查看发布说明、稍后提醒、跳过该版本或前往 GitHub 下载。升级 3.1.0 请先按上面的步骤手动安装 3.1.1。
 
 ### 从源码运行
 
