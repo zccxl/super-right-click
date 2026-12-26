@@ -8,6 +8,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var settingsFrameworkHandle: UnsafeMutableRawPointer?
     private var terminateSignal: DispatchSourceSignal?
     private var configObserver: NSObjectProtocol?
+    @MainActor private lazy var updates = UpdateController()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         ConfigStore.onTrouble = { message in
@@ -32,6 +33,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             onOpenSettings: { [weak self] pane in self?.showSettings(pane: pane) },
             onQuit: { NSApp.terminate(nil) }
         )
+        updates.start()
         HotKeyCenter.shared.start {
             QuickPanelController.shared.toggleFromHotKey()
         }
@@ -74,6 +76,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        updates.stop()
         HotKeyCenter.shared.stop()
         StatusBarController.shared.remove()
         if let configObserver { NotificationCenter.default.removeObserver(configObserver) }

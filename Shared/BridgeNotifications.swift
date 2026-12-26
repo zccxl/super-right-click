@@ -3,6 +3,11 @@ import Foundation
 /// 主程序与按需加载的 SettingsUI.framework 之间的进程内通知契约。
 /// 两边各自编译 Shared/，不能共享 Swift 静态单例，但共享同一个 Foundation NotificationCenter.default。
 extension Notification.Name {
+    static let srcCheckForUpdates = Notification.Name("com.zxl.superrightclick.checkForUpdates")
+    static let srcAutomaticUpdatesChanged = Notification.Name("com.zxl.superrightclick.automaticUpdatesChanged")
+    static let srcUpdateStatusChanged = Notification.Name("com.zxl.superrightclick.updateStatusChanged")
+    static let srcRequestUpdateStatus = Notification.Name("com.zxl.superrightclick.requestUpdateStatus")
+
     /// 设置界面保存了配置（热键、目录、开关等变更），主程序立即刷新热键与状态
     static let srcConfigDidChange = Notification.Name("com.zxl.superrightclick.configDidChange")
 
@@ -17,6 +22,13 @@ extension Notification.Name {
 
     /// 主程序向批量改名窗口汇报完成/失败；userInfo["data"] 为 JSON 编码的 BatchRenameFinishPayload
     static let srcBatchRenameFinish = Notification.Name("com.zxl.superrightclick.batchRename.finish")
+}
+
+enum UpdatePreferences {
+    static let automatic = "updates.automatic"
+    static var installedVersion: String {
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "–"
+    }
 }
 
 struct BatchRenameExecuteRequest: Codable, Equatable {

@@ -27,6 +27,8 @@ enum TestCore {
     }
 
     static func testEnglish() throws {
+        try checkEqual(L10n.text("检查更新…"), "Check for Updates…")
+        try checkEqual(L10n.text("发现新版本 %@", "3.2.0"), "Version 3.2.0 is available")
         try check(!L10n.isChinese && L10n.text("复制路径") == "Copy Path", "English resources missing")
         var saved = ConfigStore.makeDefault()
         saved.templates = ConfigStore.templateDefaults
@@ -44,6 +46,30 @@ enum TestCore {
         let problem = Problem.cannotWrite(URL(fileURLWithPath: "/tmp/报告 %@"))
         try check(problem.isWriteDenied && problem.reason == "No write access to “报告 %@”", "Permission errors")
         try check(L10n.text("「%@」没能%@", "x", "Copy") == "Copy failed for “x”", "Positional arguments")
+    }
+
+    static func testUpdates() throws {
+        let data = Data(#"{"tag_name":"v3.10.0","body":"New features","draft":false,"prerelease":false}"#.utf8)
+        var release = try JSONDecoder().decode(UpdateRelease.self, from: data)
+        try check(try release.isNewer(than: "3.9.99"), "逐段比较版本号")
+        try checkEqual(release.page.absoluteString, "https://github.com/zccxl/super-right-click/releases/tag/v3.10.0")
+        try checkEqual(release.body, "New features")
+        try checkEqual(try release.isNewer(than: "3.10.0"), false)
+        try checkEqual(try release.isNewer(than: "4.0.0"), false)
+        for tag in ["v3.1.2-beta.1", "3.1", "3.01.2", "v3.1.2/other", "3..2", "3.1.-1", "v4.0.0+test"] {
+            release = UpdateRelease(tagName: tag, body: nil, draft: false, prerelease: false)
+            try check((try? release.isNewer(than: "3.1.1")) == nil, "拒绝无效版本 " + tag)
+        }
+        for draft in [true, false] {
+            release = UpdateRelease(tagName: "4.0.0", body: nil, draft: draft, prerelease: !draft)
+            try check((try? release.isNewer(than: "3.1.1")) == nil, "拒绝草稿和预发布")
+        }
+        let now = Date()
+        try checkEqual(UpdateRelease.nextCheck(after: nil, now: now), now)
+        try checkEqual(UpdateRelease.nextCheck(after: now.addingTimeInterval(-1), now: now),
+                       now.addingTimeInterval(86399))
+        try checkEqual(UpdateRelease.nextCheck(after: now.addingTimeInterval(-86400), now: now), now)
+        try checkEqual(UpdateRelease.nextCheck(after: now.addingTimeInterval(3600), now: now), now)
     }
 
     static func runTests() {
@@ -70,6 +96,7 @@ enum TestCore {
         }
 
         run("配置向后兼容（2.1.0 → v3）", testConfigBackwardCompatibility)
+        run("正式版更新、下载地址与检查间隔", testUpdates)
         run("中文界面与英文配置", {
             try check(L10n.isChinese && L10n.text("复制路径") == "复制路径", "中文界面")
             let saved = FolderItem(id: "folder.Desktop", name: "Desktop", path: "/test/Desktop")

@@ -170,7 +170,7 @@ struct SettingsView: View {
                         .lineLimit(1)
                         .minimumScaleFactor(0.85)
                         .foregroundStyle(PrismUI.ink)
-                    Text(Self.shortVersion)
+                    Text(UpdatePreferences.installedVersion)
                         .font(.system(size: 11))
                         .foregroundStyle(PrismUI.dim)
                 }
@@ -214,10 +214,6 @@ struct SettingsView: View {
         case .openin: OpenInPane(model: model)
         case .folders: FoldersPane(model: model)
         }
-    }
-
-    private static var shortVersion: String {
-        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "3.1.0"
     }
 }
 

@@ -1,5 +1,12 @@
 # 更新记录 · Changelog
 
+## 3.1.1 · 2026-12-26
+
+- 从菜单栏或「设置 → 通用 → 软件更新」检查 GitHub 正式版，阅读发布说明并前往对应版本下载页。
+- 自动检查默认关闭，开启后每 24 小时最多检查一次。发现新版时菜单栏显示提示点，可稍后提醒或跳过该版本。安装由用户手动完成。
+
+Check for stable releases from the menu bar or Settings → General. View release notes, open the GitHub download page, skip a version or wait until the next check. Background checks are opt-in and run at most once every 24 hours.
+
 ## 3.1.0 · 2026-12-26
 
 - 首次公开发布通用 DMG，支持 Apple Silicon 与 Intel。安装包使用本地签名，未经 Apple 公证。

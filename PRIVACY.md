@@ -24,6 +24,12 @@
 - 主程序日志位于 `~/Library/Logs/SuperRightClick/超右.log`。达到约 512 KiB 后轮换，另保留一份较早日志。扩展日志位于 `~/Library/Containers/com.zxl.superrightclick.FinderExtension/Data/Library/Logs/SuperRightClick/`。日志含时间、运行状态、进程号、端口和错误代码。旧版本日志可能含真实路径。反馈时请仅摘录必要内容并检查个人信息。
 - 复制路径、文件名或文件时使用系统剪贴板。剪贴板内容由系统管理。切换隐藏文件显示会修改访达偏好设置。
 
+## 检查更新
+
+手动检查或开启自动检查后，主程序通过 HTTPS 向 GitHub 查询本项目最新正式版。自动检查默认关闭，开启后每 24 小时最多检查一次。接口不可用时会尝试读取该版本的 `update.json` 附件。GitHub 及其下载服务会收到 IP 地址和常规请求头。请求不包含选中文件、路径、设置、设备标识或账户凭据。
+
+自动检查开关、最近检查时间、跳过的版本和待查看的发布说明保存在本机应用偏好设置中。点击「前往下载」后，系统浏览器打开 GitHub 对应版本的页面。下载与安装由你完成。
+
 ## 本机通信
 
 沙盒中的访达扩展通过 IPv4 回环地址 `127.0.0.1` 与主程序交换菜单配置、选区路径、剪切状态、撤销标题和操作请求。主程序从 `48623–48640` 中选用一个可用端口。它在处理请求前核对连接所属进程以及扩展签名。实现见 [LocalChannel.swift](Shared/LocalChannel.swift) 和 [PeerCheck.swift](SuperRightClick/PeerCheck.swift)。
@@ -33,6 +39,8 @@
 在通用设置中关闭开机启动与访达扩展，等待文件操作完成后退出超右。将应用移到废纸篓。若要清除偏好、模板、剪切记录和日志，在访达「前往文件夹」中检查并移除上述专属目录。删配置前先另存需要保留的模板，系统剪贴板可通过复制另一段文本覆盖。
 
 ## English
+
+Manual checks and optional background checks contact GitHub over HTTPS for the latest stable release. The app falls back to the release’s `update.json` attachment if the API is unavailable. Background checks are off by default and run at most once every 24 hours when enabled. GitHub and its download service receive your IP address and normal request headers. The app sends no selected files, paths, preferences, device IDs or account credentials. Update preferences, the last attempt, skipped version and pending release notes are stored locally. Downloads open in your browser for manual installation.
 
 Processing runs locally. There are no accounts, analytics or automatic crash uploads. The sandboxed Finder extension sends action requests and paths to the app over IPv4 loopback. The app checks the connecting process and its signature. Configured folders, templates, preferences and pending cuts persist in Application Support. The extension caches the last configuration in its sandbox preferences. The latest undo record lives in memory. Logs rotate locally. Remove private details before sharing excerpts, especially from older builds.
 

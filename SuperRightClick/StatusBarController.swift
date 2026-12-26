@@ -15,7 +15,9 @@ final class StatusBarController: NSObject {
     private var popoverPanel: StatusPopoverPanel?
     private var globalClickMonitor: Any?
     private var localKeyMonitor: Any?
-    private var lastBusyState: Bool?
+    private let updateDot = StatusUpdateDot()
+    private var updateVersion: String?
+    private var checking = false
 
     private lazy var idleIcon: NSImage = Self.makeTemplateIcon(busy: false)
     private lazy var busyIcon: NSImage = Self.makeTemplateIcon(busy: true)
@@ -35,6 +37,20 @@ final class StatusBarController: NSObject {
         item.button?.target = self
         item.button?.action = #selector(togglePopover)
         statusItem = item
+        if let button = item.button {
+            updateDot.wantsLayer = true
+            updateDot.layer?.backgroundColor = NSColor.systemOrange.cgColor
+            updateDot.layer?.cornerRadius = 3
+            updateDot.isHidden = true
+            updateDot.translatesAutoresizingMaskIntoConstraints = false
+            button.addSubview(updateDot)
+            NSLayoutConstraint.activate([
+                updateDot.widthAnchor.constraint(equalToConstant: 6),
+                updateDot.heightAnchor.constraint(equalToConstant: 6),
+                updateDot.trailingAnchor.constraint(equalTo: button.trailingAnchor, constant: -1),
+                updateDot.topAnchor.constraint(equalTo: button.topAnchor, constant: 2)
+            ])
+        }
 
         ActionServer.shared.onStateChanged = { [weak self] in
             DispatchQueue.main.async {
@@ -45,13 +61,31 @@ final class StatusBarController: NSObject {
         refreshIcon()
     }
 
+    func updateStatus(version: String?, checking: Bool) {
+        guard updateVersion != version || self.checking != checking else { return }
+        updateVersion = version
+        self.checking = checking
+        refreshIcon()
+        popoverPanel?.reloadState()
+    }
+
     func refreshIcon() {
         let isBusy = !ActionServer.shared.runningJobs.isEmpty
-        if lastBusyState != isBusy {
-            lastBusyState = isBusy
-            statusItem?.button?.image = isBusy ? busyIcon : idleIcon
-        }
-        statusItem?.button?.toolTip = isBusy ? L10n.text("超右 · 正在处理任务") : L10n.text("超右 · 棱光")
+        let image = isBusy ? busyIcon : idleIcon
+        if statusItem?.button?.image !== image { statusItem?.button?.image = image }
+        updateDot.isHidden = updateVersion == nil
+        let detail = updateVersion.map { L10n.text("发现新版本 %@", $0) }
+        statusItem?.button?.toolTip = detail ?? (isBusy ? L10n.text("超右 · 正在处理任务") : L10n.text("超右 · 棱光"))
+        statusItem?.button?.setAccessibilityHelp(detail)
+    }
+
+    fileprivate var updateTitle: String {
+        if checking { return L10n.text("正在检查更新…") }
+        return updateVersion.map { L10n.text("发现新版本 %@", $0) } ?? L10n.text("检查更新…")
+    }
+
+    private final class StatusUpdateDot: NSView {
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
     }
 
     func remove() {
@@ -376,6 +410,14 @@ private final class StatusPopoverPanel: NSPanel {
         )
         addRow(settingsRow, width: contentW)
 
+        let updates = StatusActionRow(
+            icon: nil, title: StatusBarController.shared.updateTitle, trailing: nil, enabled: true,
+            onActivate: { [onDismiss] in
+                onDismiss()
+                NotificationCenter.default.post(name: .srcCheckForUpdates, object: nil)
+            }
+        )
+        addRow(updates, width: contentW)
         addDivider(width: contentW, dark: dark)
 
         // 6. 退出超右

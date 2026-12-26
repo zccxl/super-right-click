@@ -9,6 +9,9 @@ struct GeneralPane: View {
     @State private var status = Status()
     @State private var isRecordingHotKey = false
     @State private var recordMonitor: Any?
+    @State private var checking = false
+    @State private var availableVersion: String?
+    @AppStorage(UpdatePreferences.automatic) private var automaticUpdates = false
 
     struct Status: Equatable {
         var extensionEnabled = FIFinderSyncController.isExtensionEnabled
@@ -171,6 +174,8 @@ struct GeneralPane: View {
                 .frame(minHeight: 48)
             }
 
+            updates
+
             // 运行与权限
             PrismGroup(title: L10n.text("运行与权限")) {
                 extensionRow
@@ -209,10 +214,6 @@ struct GeneralPane: View {
 
             // 关于
             PrismGroup(title: L10n.text("关于")) {
-                aboutRow(L10n.text("版本")) {
-                    Text(Self.version).font(.system(size: 12.5)).foregroundStyle(PrismUI.muted)
-                }
-                Divider().overlay(PrismUI.line)
                 aboutRow(L10n.text("主程序占用内存")) {
                     Text(status.footprint).font(.system(size: 12.5, design: .rounded)).foregroundStyle(PrismUI.muted)
                 }
@@ -312,10 +313,40 @@ struct GeneralPane: View {
         NSWorkspace.shared.open(url)
     }
 
-    private static let version: String = {
-        let info = Bundle.main.infoDictionary
-        return info?["CFBundleShortVersionString"] as? String ?? "3.1.0"
-    }()
+    private var updates: some View {
+        PrismGroup(title: L10n.text("软件更新")) {
+            HStack(spacing: 10) {
+                RowLabel(title: L10n.text("当前版本 %@", UpdatePreferences.installedVersion),
+                         detail: availableVersion.map { L10n.text("发现新版本 %@", $0) })
+                Spacer()
+                if checking { ProgressView().controlSize(.small) }
+                Button(availableVersion == nil ? L10n.text("检查更新…") : L10n.text("查看更新…")) {
+                    NotificationCenter.default.post(name: .srcCheckForUpdates, object: nil)
+                }
+                .controlSize(.small)
+                .disabled(checking)
+            }
+            .frame(minHeight: 46)
+            Divider().overlay(PrismUI.line)
+            HStack(spacing: 10) {
+                RowLabel(title: L10n.text("自动检查更新"),
+                         detail: L10n.text("每 24 小时最多向 GitHub 查询一次正式版，由你选择下载。"))
+                Spacer()
+                BareSwitch(label: L10n.text("自动检查更新"), isOn: $automaticUpdates)
+                    .onChange(of: automaticUpdates) { _, _ in
+                        NotificationCenter.default.post(name: .srcAutomaticUpdatesChanged, object: nil)
+                    }
+            }
+            .frame(minHeight: 50)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .srcUpdateStatusChanged)) { note in
+            checking = note.userInfo?["checking"] as? Bool ?? false
+            availableVersion = note.userInfo?["version"] as? String
+        }
+        .onAppear {
+            NotificationCenter.default.post(name: .srcRequestUpdateStatus, object: nil)
+        }
+    }
 }
 
 extension GeneralPane.Status {

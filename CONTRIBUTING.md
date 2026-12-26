@@ -23,7 +23,7 @@ make test
 ```
 
 - `make build` 生成工程并编译三个 Release 目标，产物位于 `build/DerivedData/Build/Products/Release/`。默认只验证编译。运行带访达扩展的应用需要本机签名。
-- `make test` 在临时目录运行 14 组中文测试和一组独立的英文回归测试，含旧版配置、双语切换、改名回滚、同名替换、撤销、图片及 PDF。测试进程关闭了应用日志写入，使用临时回收目录。
+- `make test` 在临时目录运行 15 组中文测试和一组独立的英文回归测试，含旧版配置、更新检查、双语切换、改名回滚、同名替换、撤销、图片及 PDF。测试进程关闭了应用日志写入，使用临时回收目录。
 - `make test-integration` 额外把一个新建的测试文件移入系统废纸篓，检查实际落点并恢复。需要当前账户能访问自己的废纸篓。
 - GitHub Actions 在标准 macOS 执行器上运行编译和核心测试。真实访达、权限交互、系统废纸篓及 DMG 布局在本机单独验收。
 
@@ -50,6 +50,8 @@ SIGN_IDENTITY="SuperRightClick Local" make release
 - `release` 先执行核心测试再制作本地签名的 DMG。当前安装包未经 Apple 公证。向 GitHub 发布版本由维护者单独处理。
 
 默认版本取自 `project.yml`，构建号取本机时间。打包遇到同名 DMG 时会停止。需要重做本机包时，先检查版本，再使用 `SIGN_IDENTITY="SuperRightClick Local" ./scripts/release.sh --force`。
+
+正式版标签采用 `v主版本.次版本.补丁版本`。发布时将 DMG、校验文件和 `update.json` 一起附到 GitHub Release。后者在匿名 API 限流时提供同一份发布信息。从正式版草稿生成附件时，确认版本号和说明与最终发布内容一致，字段包括 `tag_name`、`body`、`draft: false`、`prerelease: false`。
 
 ## 双语界面
 
