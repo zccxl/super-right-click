@@ -13,7 +13,9 @@ final class MenuContext {
     let scene: MenuScene
     let config: AppConfig
     let availableFolders: [FolderItem]?
-    let cutPaths: [String]
+    let cut: CutSummary?
+    let selectionID: String?
+    let canDeleteForever: Bool
     /// 当前可撤销操作的简短标题（nil 表示没有可撤销的操作）
     let undoTitle: String?
     let undoID: String?
@@ -24,12 +26,15 @@ final class MenuContext {
     let selection: [URL]
 
     init(scene: MenuScene, config: AppConfig, availableFolders: [FolderItem]? = nil,
-         cutPaths: [String] = [], undoTitle: String? = nil, undoID: String? = nil,
+         cut: CutSummary? = nil, selectionID: String? = nil, canDeleteForever: Bool? = nil,
+         undoTitle: String? = nil, undoID: String? = nil,
          folder: URL? = nil, selection: [URL] = []) {
         self.scene = scene
         self.config = config
         self.availableFolders = availableFolders
-        self.cutPaths = cutPaths
+        self.cut = cut
+        self.selectionID = selectionID
+        self.canDeleteForever = canDeleteForever ?? !selection.contains(where: \.hasDirectoryPath)
         self.undoTitle = undoTitle
         self.undoID = undoID
         self.folder = folder
@@ -41,9 +46,13 @@ final class MenuContext {
     /// 右键单个文件夹就是它自己，其余情况是选中项所在的文件夹
     private(set) lazy var workingFolder: URL? = {
         guard scene == .items else { return folder }
-        if selection.count == 1, Self.isFolder(selection[0]) { return selection[0] }
-        return selection.first?.deletingLastPathComponent() ?? folder
+        return Self.workingFolder(selection: selection, fallback: folder)
     }()
+
+    static func workingFolder(selection: [URL], fallback: URL?) -> URL? {
+        if selection.count == 1, isFolder(selection[0]) { return selection[0] }
+        return selection.first?.deletingLastPathComponent() ?? fallback
+    }
 
     fileprivate lazy var media = MediaFileClassifier.grouped(selection)
     fileprivate lazy var usableFolders = availableFolders ?? config.orderedFoldersForQuickAccess()
@@ -278,21 +287,14 @@ enum MenuCatalog {
             entries.append(MenuEntry(L10n.text("剪切"), MenuIconFactory.functionIcon("cutPaste"),
                                      ActionInfo(kind: .cut, urls: context.selection)))
         }
-        if !context.cutPaths.isEmpty, let folder = context.workingFolder {
-            let target = folder.path
-            let movable = context.cutPaths.reduce(into: 0) { count, path in
-                if path != target && !target.hasPrefix(path + "/")
-                    && (path as NSString).deletingLastPathComponent != target { count += 1 }
-            }
-            if movable > 0 {
-                entries.append(MenuEntry(L10n.text("粘贴到此处（%@ 项）", movable),
+        if let cut = context.cut {
+            if cut.movable > 0, let folder = context.workingFolder {
+                entries.append(MenuEntry(L10n.text("粘贴到此处（%@ 项）", cut.movable),
                                          MenuIconFactory.symbol("arrow.down.doc", MenuIconFactory.green),
-                                         ActionInfo(kind: .pasteHere, urls: [folder])))
+                                         ActionInfo(kind: .pasteHere, payload: cut.id, urls: [folder])))
             }
-        }
-        if !context.cutPaths.isEmpty {
             entries.append(MenuEntry(L10n.text("取消剪切"), MenuIconFactory.symbol("arrow.uturn.backward", MenuIconFactory.gray),
-                                     ActionInfo(kind: .cancelCut)))
+                                     ActionInfo(kind: .cancelCut, payload: cut.id)))
         }
         return entries
     }
@@ -305,12 +307,11 @@ enum MenuCatalog {
 
     private static func delete(_ context: MenuContext) -> [MenuEntry] {
         guard !context.selection.isEmpty else { return [] }
-        return [
-            MenuEntry(L10n.text("移到废纸篓"), MenuIconFactory.functionIcon("delete"),
-                      ActionInfo(kind: .trash, urls: context.selection)),
-            MenuEntry(L10n.text("彻底删除…"), MenuIconFactory.symbol("trash.slash", MenuIconFactory.red),
-                      ActionInfo(kind: .deleteForever, urls: context.selection)),
-        ]
+        let trash = MenuEntry(L10n.text("移到废纸篓"), MenuIconFactory.functionIcon("delete"),
+                              ActionInfo(kind: .trash, urls: context.selection))
+        guard context.canDeleteForever else { return [trash] }
+        return [trash, MenuEntry(L10n.text("彻底删除…"), MenuIconFactory.symbol("trash.slash", MenuIconFactory.red),
+                                 ActionInfo(kind: .deleteForever, urls: context.selection))]
     }
 
     private static func tools(_ context: MenuContext) -> [MenuEntry] {

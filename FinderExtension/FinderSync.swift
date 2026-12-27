@@ -22,20 +22,22 @@ class FinderSync: FIFinderSync {
     }
 
     override func menu(for menuKind: FIMenuKind) -> NSMenu {
-        // 每次弹出前取一次最新配置（本机通道，不到 1 毫秒；取不到就用上次的），改了设置马上生效
         let state = ExtensionState.shared
-        state.refresh()
         let controller = FIFinderSyncController.default()
         let isItems = menuKind == .contextualMenuForItems
+        // 右键空白处时，访达可能把当前文件夹也报成选中项。
+        let selection = isItems ? controller.selectedItemURLs() ?? [] : []
+        let target = controller.targetedURL()
+        let folder = MenuContext.workingFolder(selection: selection, fallback: target)
+        let id = UUID().uuidString
+        state.refresh(selection: selection, folder: folder, id: id)
         return MenuBuilder.build(
             MenuContext(scene: isItems ? .items : .background,
                         config: state.config,
                         availableFolders: state.menuFolders,
-                        cutPaths: state.cutPaths,
+                        cut: state.cut, selectionID: id, canDeleteForever: state.canDeleteForever,
                         undoTitle: state.undoTitle, undoID: state.undoID,
-                        folder: controller.targetedURL(),
-                        // 右键空白处时，访达可能把当前文件夹也报成「选中项」，不能当真
-                        selection: isItems ? controller.selectedItemURLs() ?? [] : []),
+                        folder: target, selection: selection),
             target: self
         )
     }

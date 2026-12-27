@@ -19,73 +19,104 @@ enum FileOps {
 
     static func transfer(_ source: URL, into folder: URL, mode: Mode,
                          expected: FileIdentity? = nil,
+                         expectedFolder: FileIdentity? = nil,
                          onCommit: ((URL, FileIdentity, FileSnapshot?) -> Void)? = nil) -> Outcome {
-        if let expected, FileIdentity.capture(source)?.sameFile(as: expected) != true {
-            return .failed(Problem(reason: L10n.text("「%@」已被替换，请重新剪切", source.lastPathComponent), isGone: true))
-        }
-        let item = Item(source, followLinks: false)
-        guard item != .missing else { return .failed(.gone) }
-        guard Item(folder).isFolder != false else {
-            return .failed(Problem(reason: L10n.text("找不到「%@」这个文件夹", folder.lastPathComponent)))
-        }
-        if item.isFolder == true, isInside(folder, source) {
-            return .failed(Problem(reason: L10n.text("不能放进它自己里面")))
-        }
-        if mode == .move, Item(source.deletingLastPathComponent()).isSame(as: Item(folder)) {
-            return .alreadyThere
-        }
         do {
-            return .done(try place(source, item, into: folder, mode: mode, expected: expected, onCommit: onCommit))
+            let version = try FileIdentity.version(of: source)
+            let original = version.identity
+            if let expected, !original.sameFile(as: expected) {
+                throw Problem(reason: L10n.text("「%@」已被替换，请重新选择", source.lastPathComponent), isGone: true)
+            }
+            let target = Item(folder)
+            guard target.isFolder != false else {
+                throw Problem(reason: L10n.text("找不到「%@」这个文件夹", folder.lastPathComponent))
+            }
+            let targetIdentity = try FileIdentity.read(folder)
+            guard targetIdentity.isDirectory, expectedFolder.map({ targetIdentity.sameFile(as: $0) }) ?? true else {
+                throw Problem(reason: L10n.text("目标文件夹已变化，请重新选择"))
+            }
+            if original.isDirectory, isInside(folder, source) {
+                throw Problem(reason: L10n.text("不能放进它自己里面"))
+            }
+            if mode == .move, Item(source.deletingLastPathComponent()).isSame(as: target) {
+                return .alreadyThere
+            }
+            let name = splitName(source)
+            func place(_ current: URL) throws -> URL {
+                try firstFreeName(name.base, name.ext, in: folder) {
+                    try moveExclusive(from: current, to: $0, parentIdentity: targetIdentity)
+                }
+            }
+            if mode == .move {
+                let moved: (url: URL, identity: FileIdentity)
+                if original.volume == targetIdentity.volume {
+                    let destination = try withVerifiedItem(source, expected: original, operation: place)
+                    moved = (destination, original)
+                } else {
+                    moved = try moveAcrossVolumes(source, original: original, into: folder, publish: place)
+                }
+                onCommit?(moved.url, moved.identity, nil)
+                return .done(moved.url)
+            }
+
+            let result = try staged(in: folder) { temporary in
+                try FileManager.default.copyItem(at: source, to: temporary)
+                // 复制期间源路径仍对外可见，核实后才发布临时副本。
+                try verifyCopySource(source, original: version)
+                let identity = try FileIdentity.read(temporary)
+                let snapshot = try? FileSnapshot(temporary, expected: identity)
+                let destination = try place(temporary)
+                onCommit?(destination, identity, snapshot?.relocated(to: destination))
+                return destination
+            }
+            return .done(result)
         } catch {
             return .failed(explain(Problem(error), source: source, folder: folder, mode: mode))
         }
     }
 
-    private static func place(_ source: URL, _ item: Item, into folder: URL, mode: Mode,
-                              expected: FileIdentity?, onCommit: ((URL, FileIdentity, FileSnapshot?) -> Void)?) throws -> URL {
-        let name = splitName(source)
-        if mode == .move, item.volume == Item(folder).volume {
-            func move(_ current: URL) throws -> URL {
-                let identity = FileIdentity.capture(current)
-                let destination = try firstFreeName(name.base, name.ext, in: folder) {
-                    try moveExclusive(from: current, to: $0)
-                }
-                if let identity { onCommit?(destination, identity, nil) }
-                return destination
-            }
-            guard let expected else { return try move(source) }
-            return try withVerifiedItem(source, expected: expected, operation: move)
+    private static func verifyCopySource(_ source: URL, original: FileIdentity.Version) throws {
+        let current = try FileIdentity.version(of: source)
+        guard current.unchangedContent(comparedTo: original) else {
+            throw Problem(reason: L10n.text("「%@」在复制过程中已变化，请重新选择", source.lastPathComponent),
+                          isGone: !current.identity.sameFile(as: original.identity))
         }
-        let original = mode == .move ? try FileSnapshot(source, expected: nil) : nil
-        if let expected, original?.identity.sameFile(as: expected) != true { throw Problem.gone }
-        let result = try staged(in: folder) { temporary in
-            try FileManager.default.copyItem(at: source, to: temporary)
-            guard let identity = FileIdentity.capture(temporary) else { throw Problem.gone }
-            let snapshot = mode == .copy ? try? FileSnapshot(temporary, expected: identity) : nil
-            let destination = try firstFreeName(name.base, name.ext, in: folder) {
-                try moveExclusive(from: temporary, to: $0)
-            }
-            if let original { try removeCopiedSource(source, original: original) }
-            onCommit?(destination, identity, snapshot)
-            return destination
-        }
-        return result
     }
 
-    private static func removeCopiedSource(_ source: URL, original: FileSnapshot) throws {
-        do {
-            try withVerifiedItem(source, expected: original.identity) { isolated in
-                try original.validate(isolated)
-                try removeIsolated(isolated)
+    /// 正向移动和精确移回共用。原件隔离、复验成功前不发布副本，失败可安全重试。
+    static func moveAcrossVolumes(_ source: URL, original: FileIdentity, into folder: URL,
+                                  publish: (URL) throws -> URL) throws -> (url: URL, identity: FileIdentity) {
+        let before = try FileSnapshot(source, expected: original, requireRemovable: true)
+        return try staged(in: folder) { temporary in
+            try FileManager.default.copyItem(at: source, to: temporary)
+            let identity = try FileIdentity.read(temporary)
+            try verifyCopySource(source, original: before.root)
+            return try withVerifiedItem(source, expected: original) { isolated in
+                try before.validate(isolated, afterRename: true)
+                let destination = try publish(temporary)
+                do {
+                    guard try FileIdentity.read(destination).unchangedContent(comparedTo: identity) else {
+                        throw Problem(reason: L10n.text("目标文件已变化"))
+                    }
+                    if original.isDirectory {
+                        try FileManager.default.removeItem(at: isolated)
+                    } else {
+                        try unlinkFile(isolated)
+                    }
+                } catch {
+                    // 目录删除可能已完成一部分。保留已发布副本，禁止剪切板重复提交。
+                    throw Problem(reason: L10n.text("已复制到「%@」，原件未能完整移除，请核对两处文件（%@）",
+                                                   destination.path, Problem(error).reason),
+                                  isPartialMove: true)
+                }
+                return (destination, identity)
             }
-        } catch {
-            throw Problem(reason: L10n.text("已经复制过去，原件未能移除（%@）", Problem(error).reason))
         }
     }
 
     /// 权限问题要说清楚是哪一头不让动
     private static func explain(_ problem: Problem, source: URL, folder: URL, mode: Mode) -> Problem {
-        if problem == .noPermission {
+        if problem.isWriteDenied {
             if isReadOnly(folder) { return .cannotWrite(folder) }
             let parent = source.deletingLastPathComponent()
             if mode == .move, isReadOnly(parent) {
@@ -142,9 +173,13 @@ enum FileOps {
 
     /// 移到废纸篓，并精确记下系统返回的落点（撤销时靠它移回原处）。
     /// 不要用 NSWorkspace.recycle：它不返回落点，无法可靠撤销。
-    static func trash(_ url: URL) throws -> (trashed: URL?, identity: FileIdentity) {
-        guard let identity = FileIdentity.capture(url) else { throw Problem.gone }
+    static func trash(_ url: URL, expected: FileIdentity? = nil) throws -> (trashed: URL?, identity: FileIdentity) {
         if let locked = locked(url) { throw locked }
+        let identity = try FileIdentity.read(url)
+        if let expected, !identity.sameFile(as: expected) {
+            throw Problem(reason: L10n.text("「%@」已被替换，请重新选择", url.lastPathComponent), isGone: true)
+        }
+        // 直接从原路径移到系统废纸篓，保留系统“放回原处”所需的位置。
         var resulting: NSURL?
         do {
             try FileManager.default.trashItem(at: url, resultingItemURL: &resulting)
@@ -154,35 +189,50 @@ enum FileOps {
         return (resulting as URL?, identity)
     }
 
-    /// 把废纸篓里的文件移回原处。先尝试 `moveItem`，
-    /// 遇到权限/跨卷问题再交给访达兜底。
-    static func restoreFromTrash(trashedURL: URL, to source: URL) throws {
-        guard Item(trashedURL, followLinks: false) != .missing else { throw Problem.gone }
-        guard Item(source, followLinks: false) == .missing else {
-            throw Problem(reason: L10n.text("原位置已经有同名文件「%@」了，没有覆盖", source.lastPathComponent))
-        }
-        guard Item(source.deletingLastPathComponent()).isFolder != false else {
-            throw Problem(reason: L10n.text("原来的文件夹已经不在了"))
-        }
+    /// 只有同卷父目录仍在且能确定叶节点缺失，才可以放弃该项的撤销记录。
+    static func versionForUndo(_ url: URL, expected: FileIdentity) throws -> FileIdentity.Version? {
         do {
-            try FileManager.default.moveItem(at: trashedURL, to: source)
+            return try FileIdentity.version(of: url)
+        } catch let error as POSIXError where error.code == .ENOENT {
+            let folder = url.deletingLastPathComponent()
+            guard let parent = FileIdentity.capture(folder), parent.isDirectory, parent.volume == expected.volume else {
+                throw Problem.parentChanged
+            }
+            return nil
+        }
+    }
+
+    static func verifyParent(of url: URL, expected: FileIdentity?) throws {
+        guard let expected, expected.isDirectory,
+              FileIdentity.capture(url.deletingLastPathComponent())?.sameFile(as: expected) == true else {
+            throw Problem.parentChanged
+        }
+    }
+
+    static func restoreFromTrash(trashedURL: URL, to source: URL,
+                                 expected: FileIdentity? = nil, parentIdentity: FileIdentity? = nil) throws {
+        let identity = try expected ?? FileIdentity.read(trashedURL)
+        let parent = parentIdentity ?? FileIdentity.capture(source.deletingLastPathComponent())
+        try verifyParent(of: source, expected: parent)
+        do {
+            try moveExact(from: trashedURL, to: source, expected: identity, parentIdentity: parent)
         } catch {
             let problem = Problem(error)
-            let code = Problem.code(of: error)
-            if problem.isPrivacyBlock || problem == .noPermission || code == EXDEV {
-                if let fallback = FinderBridge.restoreFromTrash(trashedURL, to: source) {
-                    throw fallback
-                }
-                return
+            guard problem.isPrivacyBlock || problem.isWriteDenied || Problem.code(of: error) == EXDEV,
+                  problem.recoveryURL == nil || problem.recoveryURL == trashedURL else { throw problem }
+            try verifyParent(of: source, expected: parent)
+            guard FileIdentity.capture(trashedURL)?.sameFile(as: identity) == true else { throw problem }
+            if let fallback = FinderBridge.restoreFromTrash(trashedURL, to: source, expected: identity,
+                                                            parentIdentity: parent) {
+                throw fallback
             }
-            throw problem
         }
     }
 
     /// 先独占移入同卷私有目录，再核验实际移入的对象。恢复失败时保留现场。
     static func withVerifiedItem<T>(_ url: URL, expected: FileIdentity,
                                     operation: (URL) throws -> T) throws -> T {
-        guard FileIdentity.capture(url)?.sameFile(as: expected) == true else {
+        guard try FileIdentity.read(url).sameFile(as: expected) else {
             throw Problem(reason: L10n.text("「%@」已变化，请重新选择", url.lastPathComponent), isGone: true)
         }
         let staging = url.deletingLastPathComponent()
@@ -195,29 +245,35 @@ enum FileOps {
         let isolated = staging.appendingPathComponent(url.lastPathComponent, isDirectory: expected.isDirectory)
         try moveExclusive(from: url, to: isolated)
         do {
-            guard FileIdentity.capture(isolated)?.sameFile(as: expected) == true else {
+            guard try FileIdentity.read(isolated).sameFile(as: expected) else {
                 throw Problem(reason: L10n.text("「%@」已被替换，请重新选择", url.lastPathComponent), isGone: true)
             }
             return try operation(isolated)
         } catch {
             let recovery = restoreOrRecover(from: isolated, to: url)
-            if let problem = recovery.problem {
-                throw Problem(reason: L10n.text("%@，请检查「%@」%@", Problem(error).reason, (recovery.url ?? isolated).path, problem.reason))
+            var problem = Problem(error)
+            problem.recoveryURL = recovery.url
+            if let failure = recovery.problem {
+                problem.reason = L10n.text("%@，请检查「%@」%@", problem.reason, (recovery.url ?? isolated).path, failure.reason)
+                if recovery.url == nil, FileIdentity.capture(isolated)?.sameFile(as: expected) == true {
+                    problem.recoveryURL = isolated
+                }
             }
-            throw error
+            throw problem
         }
     }
 
     static func removeForever(_ url: URL, expected: FileIdentity) throws {
+        guard expected.canDeleteForever else { throw Problem.cannotDeleteForever }
         try withVerifiedItem(url, expected: expected) { isolated in
-            try removeIsolated(isolated)
+            try unlinkFile(isolated)
         }
     }
 
-    private static func removeIsolated(_ url: URL) throws {
-        do {
-            try FileManager.default.removeItem(at: url)
-        } catch {
+    /// unlink 只移除最后一个目录项。即使发生并发替换，也不会递归清空目录或跟随链接。
+    private static func unlinkFile(_ url: URL) throws {
+        guard unlink(url.path) == 0 else {
+            let error = POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
             throw locked(url) ?? Problem(error)
         }
     }
@@ -342,17 +398,24 @@ enum FileOps {
         let url = try firstFreeName(base, ext, in: folder) {
             try moveExclusive(from: temporary, to: $0)
         }
-        return Output(url: url, snapshot: snapshot)
+        return Output(url: url, snapshot: snapshot?.relocated(to: url))
     }
 
     /// 原子改名且绝不覆盖目标：目标已存在时返回 EEXIST。
-    static func moveExclusive(from source: URL, to destination: URL) throws {
-        let result = source.path.withCString { src in
-            destination.path.withCString { dst in
-                renamex_np(src, dst, UInt32(RENAME_EXCL))
+    static func moveExclusive(from source: URL, to destination: URL, parentIdentity: FileIdentity? = nil) throws {
+        if let parentIdentity {
+            // 用已验证的目录描述符落位，避免核验后同名目录被替换或改指。
+            let folder = destination.deletingLastPathComponent()
+            let fd = open(folder.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+            guard fd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+            defer { close(fd) }
+            guard try FileIdentity.read(descriptor: fd).sameFile(as: parentIdentity) else {
+                throw Problem.parentChanged
             }
-        }
-        if result != 0 {
+            guard renameatx_np(AT_FDCWD, source.path, fd, destination.lastPathComponent, UInt32(RENAME_EXCL)) == 0 else {
+                throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+            }
+        } else if renamex_np(source.path, destination.path, UInt32(RENAME_EXCL)) != 0 {
             throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
         }
     }
@@ -365,26 +428,26 @@ enum FileOps {
     }
 
     /// 精确移动到指定名字（不自动编号）。同卷原子 rename；跨卷先复制到隐藏临时名再落位。
-    static func moveExact(from source: URL, to destination: URL, expected: FileIdentity) throws {
-        guard Item(source, followLinks: false) != .missing else { throw Problem.gone }
+    static func moveExact(from source: URL, to destination: URL, expected: FileIdentity,
+                          parentIdentity: FileIdentity? = nil) throws {
+        let destinationFolder = destination.deletingLastPathComponent()
+        let parent = try parentIdentity ?? FileIdentity.read(destinationFolder)
+        try verifyParent(of: destination, expected: parent)
         guard Item(destination, followLinks: false) == .missing else {
             throw Problem(reason: L10n.text("那里已经有同名的文件「%@」了，没有覆盖", destination.lastPathComponent))
         }
-        let sourceItem = Item(source, followLinks: false)
-        let destinationFolder = destination.deletingLastPathComponent()
-        if sourceItem.volume == Item(destinationFolder).volume {
+        if expected.volume == parent.volume {
             try withVerifiedItem(source, expected: expected) { isolated in
-                try moveExclusive(from: isolated, to: destination)
+                try moveExclusive(from: isolated, to: destination, parentIdentity: parent)
             }
             return
         }
-        let original = try FileSnapshot(source, expected: nil)
-        guard original.identity.sameFile(as: expected) else { throw Problem.gone }
-        try staged(in: destinationFolder) { temporary in
-            try FileManager.default.copyItem(at: source, to: temporary)
-            try moveExclusive(from: temporary, to: destination)
+        let original = try FileIdentity.read(source)
+        guard original.sameFile(as: expected) else { throw Problem.gone }
+        _ = try moveAcrossVolumes(source, original: original, into: destinationFolder) { temporary in
+            try moveExclusive(from: temporary, to: destination, parentIdentity: parent)
+            return destination
         }
-        try removeCopiedSource(source, original: original)
     }
 
     struct RenameRequest {
@@ -436,6 +499,13 @@ enum FileOps {
         var result = RenameExecutionResult(total: requests.count)
         guard !requests.isEmpty else {
             progress?(0, 0)
+            return result
+        }
+        if BatchRenamePlan.hasOverlappingSelection(requests.map(\.source)) {
+            let problem = Problem(reason: BatchRenameConflict.overlappingSelection.message)
+            result.failed = requests.map { RenameFailure(source: $0.source, destination: $0.destination, problem: problem) }
+            result.completed = result.total
+            progress?(result.completed, result.total)
             return result
         }
         let pairs = requests.map { BatchRenamePair(source: $0.source, destination: $0.destination) }
@@ -510,8 +580,11 @@ enum FileOps {
         // 执行前复查：原文件存在、未锁定、身份与记录一致。
         for request in requests {
             let key = request.source.standardizedFileURL.path
-            guard let current = FileIdentity.capture(request.source) else {
-                return failedComponent(requests, failing: request, problem: .gone)
+            let current: FileIdentity
+            do {
+                current = try FileIdentity.read(request.source)
+            } catch {
+                return failedComponent(requests, failing: request, problem: Problem(error))
             }
             if let locked = locked(request.source) {
                 return failedComponent(requests, failing: request, problem: locked)
@@ -576,7 +649,7 @@ enum FileOps {
             let current = staged[key] ?? request.source
             let target = request.destination
             do {
-                guard FileIdentity.capture(current)?.sameFile(as: identity) == true else {
+                guard try FileIdentity.read(current).sameFile(as: identity) else {
                     throw Problem(reason: L10n.text("「%@」在改名过程中被替换了", request.source.lastPathComponent), isGone: true)
                 }
                 if Item(target, followLinks: false) != .missing {
@@ -635,7 +708,7 @@ enum FileOps {
                 if let rollback = rollbackProblems[key] {
                     problem = Problem(reason: L10n.text("%@；回滚时：%@", problem.reason, rollback.reason),
                                       isPrivacyBlock: problem.isPrivacyBlock || rollback.isPrivacyBlock,
-                                      isGone: problem.isGone)
+                                      isGone: problem.isGone, recoveryURL: rollback.recoveryURL)
                 }
                 outcome.failed.append(RenameFailure(source: request.source, destination: request.destination,
                                                     problem: problem))
@@ -674,6 +747,8 @@ enum FileOps {
             do {
                 try moveExclusive(from: current, to: desired)
                 return (desired, nil)
+            } catch where Problem.isNameTaken(error) {
+                // 检查后原名才被占用，继续尝试同目录的可见编号名。
             } catch {
                 return (nil, Problem(error))
             }
@@ -694,7 +769,8 @@ enum FileOps {
             let recovery = try firstFreeName(split.base, split.ext, in: folder) { target in
                 try moveExclusive(from: current, to: target)
             }
-            return (recovery, Problem(reason: L10n.text("原名「%@」被占用，已恢复到「%@」", desired.lastPathComponent, recovery.lastPathComponent)))
+            return (recovery, Problem(reason: L10n.text("原名「%@」被占用，已恢复到「%@」", desired.lastPathComponent, recovery.lastPathComponent),
+                                      recoveryURL: recovery))
         } catch {
             return (nil, Problem(error))
         }
@@ -773,48 +849,65 @@ enum FileOps {
 
 /// 用于回收产物及跨卷移动。目录树按相对路径核对，符号链接只检查链接本身。
 struct FileSnapshot {
-    let identity: FileIdentity
-    private let children: [String: FileIdentity]
+    let root: FileIdentity.Version
+    var identity: FileIdentity { root.identity }
+    private let children: [String: FileIdentity.Version]
 
-    init(_ url: URL, expected: FileIdentity?) throws {
-        guard let current = FileIdentity.capture(url) else { throw Problem.gone }
-        if let expected, !current.unchangedContent(comparedTo: expected) {
+    init(_ url: URL, expected: FileIdentity?, requireRemovable: Bool = false) throws {
+        let current = try FileIdentity.version(of: url, requireRemovable: requireRemovable)
+        if let expected, !current.identity.unchangedContent(comparedTo: expected) {
             throw Problem(reason: L10n.text("「%@」已变化", url.lastPathComponent))
         }
-        identity = current
-        var entries: [String: FileIdentity] = [:]
-        try Self.walk(url, root: current) { path, info in
+        root = current
+        var entries: [String: FileIdentity.Version] = [:]
+        try Self.walk(url, root: current.identity, requireRemovable: requireRemovable) { path, info in
             entries[path] = info
         }
         children = entries
     }
 
-    private static func walk(_ url: URL, root current: FileIdentity,
-                             visit: (String, FileIdentity) throws -> Void) throws {
+    private init(root: FileIdentity.Version, children: [String: FileIdentity.Version]) {
+        self.root = root
+        self.children = children
+    }
+
+    /// 我们的改名会刷新根项状态时间。保留发布前的树清单，绝不接管同名替换件。
+    func relocated(to url: URL) -> FileSnapshot? {
+        guard let current = try? FileIdentity.version(of: url),
+              current.unchangedContent(comparedTo: root, afterRename: true) else { return nil }
+        return FileSnapshot(root: current, children: children)
+    }
+
+    private static func walk(_ url: URL, root current: FileIdentity, requireRemovable: Bool = false,
+                             visit: (String, FileIdentity.Version) throws -> Void) throws {
         var pending = current.isDirectory ? [(url, "")] : []
         while let (folder, prefix) = pending.popLast() {
+            if requireRemovable, access(folder.path, W_OK | X_OK) != 0 {
+                throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+            }
             for name in try FileManager.default.contentsOfDirectory(atPath: folder.path) {
                 let child = folder.appendingPathComponent(name, isDirectory: false)
-                guard let info = FileIdentity.capture(child), info.volume == current.volume else {
+                let info = try FileIdentity.version(of: child, requireRemovable: requireRemovable)
+                guard info.identity.volume == current.volume else {
                     throw Problem(reason: L10n.text("无法核实「%@」", name))
                 }
                 let relative = prefix + name
                 try visit(relative, info)
-                if info.isDirectory { pending.append((child, relative + "/")) }
+                if info.identity.isDirectory { pending.append((child, relative + "/")) }
             }
         }
     }
 
     /// 逐项比对，遇到差异立即停止，避免在撤销大目录时再创建一份完整快照。
-    func validate(_ url: URL) throws {
-        guard FileIdentity.capture(url)?.unchangedContent(comparedTo: identity) == true else {
+    func validate(_ url: URL, afterRename: Bool = false) throws {
+        guard try FileIdentity.version(of: url).unchangedContent(comparedTo: root, afterRename: afterRename) else {
             throw Problem(reason: L10n.text("「%@」已变化", url.lastPathComponent))
         }
         guard identity.isDirectory else { return }
         let changed = Problem(reason: L10n.text("「%@」内有文件被修改，已保留整个文件夹", url.lastPathComponent))
         var checked = 0
         try Self.walk(url, root: identity) { path, info in
-            guard children[path] == info else { throw changed }
+            guard let previous = children[path], info.unchangedContent(comparedTo: previous) else { throw changed }
             checked += 1
         }
         guard checked == children.count else { throw changed }

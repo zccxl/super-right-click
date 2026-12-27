@@ -4,6 +4,8 @@ import SwiftUI
 struct FoldersPane: View {
     @ObservedObject var model: ConfigModel
     @State private var note: String?
+    /// 后台查到的不可用目录。断开的网络磁盘会让查询卡住，不能在绘制时查。
+    @State private var missing = Set<String>()
 
     private let rowHeight: CGFloat = 54
 
@@ -52,6 +54,17 @@ struct FoldersPane: View {
             }
             .padding(20)
         }
+        .onChange(of: model.config.folders.map(\.path), initial: true) { checkFolders() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            checkFolders()
+        }
+    }
+
+    private func checkFolders() {
+        let config = model.config
+        FolderProbe.shared.refresh(config.folders.map(\.path) + config.lastChoices.recentFolderPaths) { path, status in
+            if status.isMissing { missing.insert(path) } else { missing.remove(path) }
+        }
     }
 
     @ViewBuilder
@@ -59,6 +72,7 @@ struct FoldersPane: View {
         if let index = model.config.folders.firstIndex(where: { $0.id == id }) {
             let folder = model.config.folders[index]
             let slot = slotMap[folder.path]
+            let isMissing = missing.contains(folder.path)
             HStack(spacing: 10) {
                 Image(systemName: "line.3.horizontal")
                     .foregroundStyle(PrismUI.dim)
@@ -66,16 +80,16 @@ struct FoldersPane: View {
 
                 RowLabel(
                     title: folder.name,
-                    detail: folder.isMissing ? L10n.text("未连接或找不到：%@", folder.path) : folder.path,
-                    isProblem: folder.isMissing,
-                    icon: MenuIconFactory.prismIcon("folder", size: 20, dimmed: folder.isMissing),
+                    detail: isMissing ? L10n.text("未连接或找不到：%@", folder.path) : folder.path,
+                    isProblem: isMissing,
+                    icon: MenuIconFactory.prismIcon("folder", size: 20, dimmed: isMissing),
                     detailLines: 1
                 )
                 .help(folder.path)
 
                 Spacer(minLength: 8)
 
-                if let slot, folder.isEnabled, !folder.isMissing {
+                if let slot, folder.isEnabled, !isMissing {
                     Text(slot.isRecent ? L10n.text("最近 · 键 %@", slot.number) : L10n.text("固定 · 键 %@", slot.number))
                         .font(.system(size: 11, weight: .semibold, design: .rounded))
                         .foregroundStyle(slot.isRecent ? PrismUI.cyan : PrismUI.blue)
@@ -84,13 +98,13 @@ struct FoldersPane: View {
                         .background(PrismUI.markBg, in: Capsule())
                 }
 
-                if folder.isMissing {
+                if isMissing {
                     Button(L10n.text("重新选择…")) { relocate(folder) }
                         .controlSize(.small)
                 }
 
                 Button {
-                    model.config.folders.removeAll { $0.id == id }
+                    remove(folder)
                 } label: {
                     Image(systemName: "trash")
                         .foregroundStyle(PrismUI.muted)
@@ -162,7 +176,29 @@ struct FoldersPane: View {
         var updated = folder
         if folder.name == (folder.path as NSString).lastPathComponent { updated.name = url.lastPathComponent }
         updated.path = url.path
-        model.config.folders[index] = updated
+        apply({ $0.folders[index] = updated }, history: { $0.relocateFolder(from: folder.path, to: url.path) })
+    }
+
+    private func remove(_ folder: FolderItem) {
+        apply({ $0.folders.removeAll { $0.id == folder.id } }, history: { $0.forgetFolder(folder.path) })
+    }
+
+    /// 列表和使用记录一起改。使用记录以设置文件里的为准，保存设置时会原样保留，
+    /// 所以先改文件里的那份，否则移除的目录会从最近使用里再冒出来。
+    private func apply(_ change: (inout AppConfig) -> Void, history: (inout LastUsedChoices) -> Void) {
+        var saved = ConfigStore.load()
+        history(&saved.lastChoices)
+        do {
+            try ConfigStore.save(saved)
+        } catch {
+            AppLog.write(L10n.text("设置没能保存"), error: error)
+            model.warning = L10n.text("改动没能保存：%@", error.localizedDescription)
+            return
+        }
+        var config = model.config
+        config.lastChoices = saved.lastChoices
+        change(&config)
+        model.config = config
         note = nil
     }
 

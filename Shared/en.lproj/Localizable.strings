@@ -738,3 +738,81 @@
 "前往下载" = "Download on GitHub";
 "稍后提醒" = "Remind Me Later";
 "跳过此版本" = "Skip This Version";
+
+/* File safety, Quick Panel and batch results */
+"%@ 份 PDF 打不开或没有页面，移出后再合并" = "Remove %@ unreadable or empty PDFs before merging";
+"↑↓ 选择 · ⌥↑↓ 换序 · ⌫ 移出" = "↑↓ Select · ⌥↑↓ Reorder · ⌫ Remove";
+"「%@」在复制过程中已变化，请重新选择" = "“%@” changed during the copy. Select it again.";
+"「%@」已停用，请另选一个" = "“%@” is disabled. Choose another folder.";
+"「%@」已可用，再按一次确认" = "“%@” is available. Press again to confirm.";
+"「%@」已换成另一个文件夹，再按一次确认" = "“%@” is a different folder. Press again to confirm.";
+"「%@」没有响应，请稍后再试" = "“%@” isn’t responding. Try again later.";
+"「%@」的位置或身份已变化，请在访达中核对" = "The location or identity of “%@” changed. Check it in Finder.";
+"「%@」：%@" = "“%@” — %@";
+"上次的目录已不在列表里，请另选一个" = "The previous folder was removed. Choose a folder.";
+"仅重试失败项  ⌘↩" = "Retry Failed Items  ⌘↩";
+"修改规则只影响待处理项" = "Rule changes apply to pending items only";
+"共 %@ 个 · ↑↓ 选择 · ↩ 确定" = "%@ items · ↑↓ Select · ↩ Confirm";
+"剪切内容已变化，请重新打开菜单或快捷面板" = "The cut selection changed. Reopen the menu or Quick Panel.";
+"原来的文件夹已变化或暂时不可用，请恢复原文件夹后重试" = "The original folder changed or is unavailable. Restore it and try again.";
+"只合并 %@ 份 PDF，其余 %@ 项不处理" = "Merge %@ PDFs · Skip %@ other items";
+"只处理 %@ 张图片，其余 %@ 项不处理" = "Process %@ images · Skip %@ other items";
+"只支持彻底删除普通文件或符号链接，文件夹和包请移到废纸篓" = "Only regular files and symbolic links can be deleted permanently. Move folders and packages to the Trash.";
+"可以先按要打开的功能键" = "Press a shortcut to queue a preview";
+"在访达中定位「%@」" = "Show “%@” in Finder";
+"多帧图片（%@ 帧），已跳过以保留所有帧" = "Skipped image with %@ frames to preserve the animation";
+"多页 TIFF（%@ 页），已跳过以保留所有页面" = "Skipped TIFF with %@ pages to preserve all pages";
+"失败" = "Failed";
+"定位" = "Show in Finder";
+"已复制到「%@」，原件未能完整移除，请核对两处文件（%@）" = "Copied to “%@”. Removal of the original was incomplete. Check both locations (%@).";
+"已完成" = "Completed";
+"已完成 %@ 项，%@ 项待处理" = "%@ completed, %@ pending";
+"已有同名文件，重试时会逐组检查" = "Name conflict. Each group will be checked again on retry.";
+"已经不在废纸篓里了" = "The item is no longer in the Trash";
+"已记下 %@，读取完成后打开" = "Queued %@ · Opens when ready";
+"已记下搜索，读取完成后打开" = "Search queued · Opens when ready";
+"打不开或没有页面 · %@" = "Unreadable or empty · %@";
+"数字键 1–5 直接处理，6 合并 PDF" = "1–5 Process images · 6 Merge PDFs";
+"文件位于「%@」，恢复原名失败（%@）" = "File at “%@”. Could not restore the original name (%@).";
+"无后缀" = "No extension";
+"无法写入剪贴板" = "Could not write to the clipboard";
+"无法彻底删除" = "Cannot delete permanently";
+"无法核实哪些文件已改名，请在访达中重新选择" = "Could not verify renamed files. Select them again in Finder.";
+"无法核实恢复位置，请打开废纸篓手动拖回" = "Could not verify the destination. Restore the file manually from the Trash.";
+"无法核实恢复位置，请检查「%@」" = "Could not verify the restored file. Check “%@”.";
+"无需改名" = "Unchanged";
+"本次结果" = "Operation Results";
+"正在更新剪切记录" = "Updating cut selection";
+"正在核对剪切记录" = "Checking cut selection";
+"正在检查 %@ 份 PDF…" = "Checking %@ PDFs…";
+"正在检查…" = "Checking…";
+"正在确认「%@」…" = "Checking “%@”…";
+"没有启用的模板，将新建空白文件" = "All templates are disabled. The new file will be empty.";
+"没能更新剪切记录" = "Could not update the cut selection";
+"父子重叠" = "Nested selection";
+"目标文件夹已变化，请重新选择" = "The destination changed. Select it again.";
+"目标文件已变化" = "The destination file changed";
+"移出列表" = "Remove from List";
+"访达响应较慢，仍在等待，按 Esc 取消" = "Waiting for Finder · Esc to cancel";
+"访达没有及时回应，按 R 重试" = "Finder timed out. Press R to retry.";
+"访达没有给出可用的结果，按 R 重试" = "Could not read the selection. Press R to retry.";
+"请重新打开菜单后再试" = "Reopen the menu and try again";
+"读取完成后再按一次" = "Press again when the selection is ready";
+"读取访达选中项用了 %@ 毫秒" = "Read the Finder selection in %@ ms";
+"还没有上次的目录，请先选一个" = "Select a folder to use it again";
+"选区同时包含文件夹和其中的项目，请分开改名" = "Rename folders and their contents separately.";
+"选择一个目录" = "Choose a folder";
+"重新检查" = "Check Again";
+
+/* File actions */
+"另跳过 %@ 项" = "Additional items skipped: %@";
+"已跳过 %@ 张图片" = "Images skipped: %@";
+"访达窗口或选区已变化，已跳过改名" = "The Finder window or selection changed. Skipped renaming.";
+
+/* Selection verification */
+"超右已就绪，请重新打开右键菜单或快捷面板" = "SuperRightClick is ready. Reopen the context menu or Quick Panel.";
+"文件在「%@」中，请在该文件夹中改名" = "The file is in “%@”. Rename it in that folder.";
+"请重新打开右键菜单或快捷面板后再试" = "Reopen the context menu or Quick Panel and try again.";
+
+/* Image previews */
+"抽样估算 · %@" = "Sample estimate · %@";

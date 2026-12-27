@@ -123,16 +123,18 @@ enum ConfigStore {
         return (try? JSONDecoder().decode([String].self, from: data)) ?? []
     }
 
-    static func writeCutBoard(_ files: [FileSelection]) throws {
+    @discardableResult
+    static func writeCutBoard(_ files: [FileSelection]) throws -> CutBoard? {
         guard !files.isEmpty else {
             if FileManager.default.fileExists(atPath: cutboardURL.path) {
                 try FileManager.default.removeItem(at: cutboardURL)
             }
-            return
+            return nil
         }
         try FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
         let board = CutBoard(id: UUID(), files: files)
         try JSONEncoder().encode(board).write(to: cutboardURL, options: .atomic)
+        return board
     }
 
     // MARK: 默认配置

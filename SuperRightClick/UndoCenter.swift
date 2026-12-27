@@ -9,8 +9,21 @@ final class UndoCenter {
 
     struct TransferItem {
         let source: URL
-        let destination: URL
+        var destination: URL
         let identity: FileIdentity
+        let parentIdentity: FileIdentity?
+
+        init(source: URL, destination: URL, identity: FileIdentity, parentIdentity: FileIdentity?) {
+            self.source = source
+            self.destination = destination
+            self.identity = identity
+            self.parentIdentity = parentIdentity
+        }
+
+        init(source: URL, destination: URL, identity: FileIdentity) {
+            self.init(source: source, destination: destination, identity: identity,
+                      parentIdentity: FileIdentity.capture(source.deletingLastPathComponent()))
+        }
     }
 
     enum ProductKind {
@@ -30,14 +43,27 @@ final class UndoCenter {
 
     struct RenameItem {
         let oldURL: URL
-        let newURL: URL
+        var newURL: URL
         let identity: FileIdentity
     }
 
     struct TrashItem {
         let source: URL
-        let trashedURL: URL
+        var trashedURL: URL
         let identity: FileIdentity
+        let parentIdentity: FileIdentity?
+
+        init(source: URL, trashedURL: URL, identity: FileIdentity, parentIdentity: FileIdentity?) {
+            self.source = source
+            self.trashedURL = trashedURL
+            self.identity = identity
+            self.parentIdentity = parentIdentity
+        }
+
+        init(source: URL, trashedURL: URL, identity: FileIdentity) {
+            self.init(source: source, trashedURL: trashedURL, identity: identity,
+                      parentIdentity: FileIdentity.capture(source.deletingLastPathComponent()))
+        }
     }
 
     enum Transaction {
@@ -148,38 +174,43 @@ final class UndoCenter {
 
     // MARK: - 移动 / 粘贴
 
+    private func restore(_ url: URL, to source: URL, identity: FileIdentity,
+                         parentIdentity: FileIdentity?, fromTrash: Bool) throws {
+        guard let current = try FileOps.versionForUndo(url, expected: identity)?.identity else {
+            throw Problem(reason: fromTrash ? L10n.text("已经不在废纸篓里了") : L10n.text("原文件已经不在了"),
+                          isGone: true)
+        }
+        guard current.sameFile(as: identity) else {
+            throw Problem(reason: L10n.text("「%@」已经被别的文件替换了，没有动它", source.lastPathComponent), isGone: true)
+        }
+        try FileOps.verifyParent(of: source, expected: parentIdentity)
+        if let existing = FileIdentity.capture(source) {
+            if existing.sameFile(as: identity) { return }
+            throw Problem(reason: L10n.text("原位置已经有同名文件「%@」了，没有覆盖", source.lastPathComponent))
+        }
+        if fromTrash {
+            try FileOps.restoreFromTrash(trashedURL: url, to: source, expected: identity, parentIdentity: parentIdentity)
+        } else {
+            try FileOps.moveExact(from: url, to: source, expected: identity, parentIdentity: parentIdentity)
+        }
+    }
+
     private func undoTransfer(verb: String, folder: URL, items: [TransferItem],
                               generation: String) -> Result<String, Problem> {
         var remaining: [TransferItem] = []
         var succeeded = 0
         var failures: [String] = []
 
-        for item in items {
-            let name = item.source.lastPathComponent
-            guard let current = FileIdentity.capture(item.destination) else {
-                failures.append(L10n.text("「%@」已经不在了", name))
-                continue
-            }
-            guard current.sameFile(as: item.identity) else {
-                failures.append(L10n.text("「%@」已经被别的文件替换了，没有动它", name))
-                continue
-            }
-            if let existing = FileIdentity.capture(item.source) {
-                if existing.sameFile(as: item.identity) {
-                    succeeded += 1
-                    continue
-                }
-                failures.append(L10n.text("原位置已经有同名文件「%@」了，没有覆盖", name))
-                remaining.append(item)
-                continue
-            }
+        for var item in items {
             do {
-                try FileOps.moveExact(from: item.destination, to: item.source, expected: item.identity)
+                try restore(item.destination, to: item.source, identity: item.identity,
+                            parentIdentity: item.parentIdentity, fromTrash: false)
                 succeeded += 1
             } catch {
                 let problem = Problem(error)
-                failures.append(L10n.text("「%@」没能移回：%@", name, problem.reason))
-                remaining.append(item)
+                failures.append(L10n.text("「%@」没能移回：%@", item.source.lastPathComponent, problem.reason))
+                if let recovered = problem.recoveryURL { item.destination = recovered }
+                if problem.canRetryTransfer { remaining.append(item) }
             }
         }
 
@@ -210,37 +241,41 @@ final class UndoCenter {
 
         for item in items {
             let name = item.url.lastPathComponent
-            guard let current = FileIdentity.capture(item.url) else {
-                alreadyGone += 1
-                continue
-            }
-            guard current.sameFile(as: item.identity) else {
-                refused.append(L10n.text("「%@」已经被别的文件替换了，没有删除", name))
-                continue
-            }
-            guard current.unchangedContent(comparedTo: item.identity) else {
-                refused.append(L10n.text("「%@」已经被修改过，没有删除", name))
-                continue
-            }
-            // 已经有改动的目录不移动，避免打断它的使用者。移入隔离区后再核对一次。
-            if current.isDirectory {
-                do {
-                    try item.snapshot.validate(item.url)
-                } catch {
-                    refused.append(L10n.text("无法确认「%@」的内容未变，已保留整个文件夹", name))
+            do {
+                guard let current = try FileOps.versionForUndo(item.url, expected: item.identity) else {
+                    alreadyGone += 1
                     continue
                 }
-            }
-            do {
+                guard current.identity.sameFile(as: item.identity) else {
+                    refused.append(L10n.text("「%@」已经被别的文件替换了，没有删除", name))
+                    continue
+                }
+                guard current.unchangedContent(comparedTo: item.snapshot.root) else {
+                    refused.append(L10n.text("「%@」已经被修改过，没有删除", name))
+                    continue
+                }
+                if current.identity.isDirectory {
+                    do {
+                        try item.snapshot.validate(item.url)
+                    } catch is Problem {
+                        // 清单的确定差异不再重试。读取错误继续交给外层，保留撤销入口。
+                        refused.append(L10n.text("无法确认「%@」的内容未变，已保留整个文件夹", name))
+                        continue
+                    }
+                }
                 try FileOps.withVerifiedItem(item.url, expected: item.identity) { isolated in
-                    try item.snapshot.validate(isolated)
+                    try item.snapshot.validate(isolated, afterRename: true)
                     _ = try trashHandler(isolated)
                 }
                 removed += 1
             } catch {
                 let problem = Problem(error)
                 retryableFailures.append(L10n.text("「%@」没能移到废纸篓：%@", name, problem.reason))
-                remaining.append(item)
+                if let restored = problem.recoveryURL, let snapshot = item.snapshot.relocated(to: restored) {
+                    remaining.append(ProductItem(url: restored, snapshot: snapshot))
+                } else {
+                    remaining.append(item)
+                }
             }
         }
 
@@ -296,8 +331,16 @@ final class UndoCenter {
 
         for item in items {
             let name = item.newURL.lastPathComponent
-            guard let current = FileIdentity.capture(item.newURL) else {
-                failures.append(L10n.text("「%@」已经不在了", name))
+            let current: FileIdentity
+            do {
+                guard let present = try FileOps.versionForUndo(item.newURL, expected: item.identity)?.identity else {
+                    failures.append(L10n.text("「%@」已经不在了", name))
+                    continue
+                }
+                current = present
+            } catch {
+                failures.append(L10n.text("「%@」没能恢复原名：%@", name, Problem(error).reason))
+                remaining.append(item)
                 continue
             }
             guard current.sameFile(as: item.identity) else {
@@ -314,8 +357,9 @@ final class UndoCenter {
         let succeeded = result.succeeded.count
         for failure in result.failed {
             let key = failure.source.standardizedFileURL.path
-            guard let item = requestItems[key] else { continue }
+            guard var item = requestItems[key] else { continue }
             failures.append(L10n.text("「%@」没能恢复原名：%@", item.newURL.lastPathComponent, failure.problem.reason))
+            if let recovered = failure.problem.recoveryURL { item.newURL = recovered }
             if !failure.problem.isGone { remaining.append(item) }
         }
         let handled = Set(result.succeeded.map { $0.source.standardizedFileURL.path })
@@ -349,39 +393,19 @@ final class UndoCenter {
         var succeeded = 0
         var failures: [String] = []
 
-        for item in items {
-            let name = item.source.lastPathComponent
-            guard let current = FileIdentity.capture(item.trashedURL) else {
-                failures.append(L10n.text("「%@」已经不在废纸篓里了", name))
-                continue
-            }
-            guard current.sameFile(as: item.identity) else {
-                failures.append(L10n.text("废纸篓里的「%@」已经被别的文件替换了，没有动它", name))
-                continue
-            }
-            if let existing = FileIdentity.capture(item.source) {
-                if existing.sameFile(as: item.identity) {
-                    succeeded += 1
-                    continue
-                }
-                failures.append(L10n.text("原位置已经有同名文件「%@」了，没有覆盖", name))
-                remaining.append(item)
-                continue
-            }
+        for var item in items {
             do {
-                try FileOps.restoreFromTrash(trashedURL: item.trashedURL, to: item.source)
+                try restore(item.trashedURL, to: item.source, identity: item.identity,
+                            parentIdentity: item.parentIdentity, fromTrash: true)
                 succeeded += 1
             } catch {
                 let problem = Problem(error)
-                if problem.isGone {
-                    failures.append(L10n.text("「%@」已经不在废纸篓里了", name))
-                } else {
-                    let hint = problem.isPrivacyBlock || problem == .noPermission
-                        ? L10n.text("。可以在「系统设置 → 隐私与安全性 → 完整磁盘访问权限」里允许超右，或打开废纸篓手动拖回")
-                        : ""
-                    failures.append(L10n.text("「%@」没能移回原处：%@%@", name, problem.reason, hint))
-                    remaining.append(item)
-                }
+                let hint = problem.isPrivacyBlock || problem.isWriteDenied
+                    ? L10n.text("。可以在「系统设置 → 隐私与安全性 → 完整磁盘访问权限」里允许超右，或打开废纸篓手动拖回")
+                    : ""
+                failures.append(L10n.text("「%@」没能移回原处：%@%@", item.source.lastPathComponent, problem.reason, hint))
+                if let recovered = problem.recoveryURL { item.trashedURL = recovered }
+                if problem.canRetryTransfer { remaining.append(item) }
             }
         }
 

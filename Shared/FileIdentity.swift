@@ -14,10 +14,50 @@ struct FileIdentity: Codable, Equatable {
     let type: mode_t
 
     var isDirectory: Bool { type == S_IFDIR }
+    var canDeleteForever: Bool { type == S_IFREG || type == S_IFLNK }
 
     static func capture(_ url: URL) -> FileIdentity? {
+        try? read(url)
+    }
+
+    /// 改动文件或决定能否重试时保留原始错误，不把无权限和磁盘离线当成文件消失。
+    static func read(_ url: URL) throws -> FileIdentity {
+        try version(of: url).identity
+    }
+
+    /// ctime 仅用于本机核验，不增加大选区 IPC 消息和持久剪切记录的开销。
+    struct Version {
+        let identity: FileIdentity
+        let changed: timespec
+
+        func unchangedContent(comparedTo other: Version, afterRename: Bool = false) -> Bool {
+            guard identity.unchangedContent(comparedTo: other.identity) else { return false }
+            // 改名会刷新根项 ctime。目录允许解压后恢复权限，子项另有完整清单。
+            return afterRename || identity.isDirectory ||
+                (changed.tv_sec == other.changed.tv_sec && changed.tv_nsec == other.changed.tv_nsec)
+        }
+    }
+
+    static func version(of url: URL, requireRemovable: Bool = false) throws -> Version {
         var info = stat()
-        guard lstat(url.path, &info) == 0 else { return nil }
+        guard lstat(url.path, &info) == 0 else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+        if requireRemovable, info.st_flags & UInt32(UF_IMMUTABLE | UF_APPEND | SF_IMMUTABLE | SF_APPEND) != 0 {
+            throw POSIXError(.EACCES)
+        }
+        return Version(identity: fromStat(info), changed: info.st_ctimespec)
+    }
+
+    static func read(descriptor: Int32) throws -> FileIdentity {
+        var info = stat()
+        guard fstat(descriptor, &info) == 0 else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+        return fromStat(info)
+    }
+
+    private static func fromStat(_ info: stat) -> FileIdentity {
         return FileIdentity(
             volume: info.st_dev,
             inode: info.st_ino,
@@ -36,7 +76,6 @@ struct FileIdentity: Codable, Equatable {
             && birthSec == other.birthSec && birthNsec == other.birthNsec
     }
 
-    /// 同一个文件且大小、修改时间都没变（用于判断产物是否被二次修改）
     func unchangedContent(comparedTo other: FileIdentity) -> Bool {
         sameFile(as: other) && size == other.size
             && mtimeSec == other.mtimeSec && mtimeNsec == other.mtimeNsec
@@ -50,7 +89,11 @@ struct FileSelection: Codable, Equatable {
 
     init?(_ url: URL) {
         guard let snapshot = FileIdentity.capture(url) else { return nil }
+        self.init(url, identity: snapshot)
+    }
+
+    init(_ url: URL, identity: FileIdentity) {
         path = url.path
-        identity = snapshot
+        self.identity = identity
     }
 }

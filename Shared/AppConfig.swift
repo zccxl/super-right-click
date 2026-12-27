@@ -66,10 +66,84 @@ struct FolderItem: Codable, Identifiable, Equatable {
     var path: String
     var isEnabled: Bool = true
 
-    /// 文件夹被删掉、改名，或者所在的磁盘没接上
+    /// 文件夹被删掉、改名，或者所在的磁盘没接上。会访问磁盘，界面上改用 FolderProbe。
     var isMissing: Bool {
-        var isDirectory: ObjCBool = false
-        return !(FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory) && isDirectory.boolValue)
+        FolderProbe.readStatus(path).isMissing
+    }
+}
+
+/// 在后台查询目录是否可用。断开的网络磁盘会让查询卡住很久，界面只读上次结果，不在主线程等。
+final class FolderProbe {
+    struct Status: Equatable {
+        /// 确认「还是同一个文件夹」：路径相同但删掉重建过，编号就会变
+        struct Identity: Equatable {
+            let volume: dev_t
+            let inode: ino_t
+            let birthSec: Int
+            let birthNsec: Int
+        }
+        /// nil 表示找不到，或者不是文件夹
+        var identity: Identity?
+        var isMissing: Bool { identity == nil }
+    }
+
+    typealias Report = (String, Status) -> Void
+
+    static let shared = FolderProbe()
+
+    private let read: (String) -> Status
+    private let queue = DispatchQueue(label: "com.zxl.superrightclick.folder-probe",
+                                      qos: .userInitiated, attributes: .concurrent)
+    private let lock = NSLock()
+    private var known: [String: Status] = [:]
+    private var waiting: [String: [Report]] = [:]
+
+    init(read: @escaping (String) -> Status = FolderProbe.readStatus) {
+        self.read = read
+    }
+
+    /// 上次查到的结果；还没查过时为 nil
+    func status(_ path: String) -> Status? {
+        lock.lock()
+        defer { lock.unlock() }
+        return known[path]
+    }
+
+    /// 每查完一个目录就在主线程回调一次。同一路径正在查时直接等那次的结果，
+    /// 同一个磁盘上的目录依次查，卡住的磁盘最多占一个线程，也不耽误其他磁盘。
+    func refresh(_ paths: [String], report: @escaping Report) {
+        lock.lock()
+        let fresh = Set(paths).filter { path in
+            waiting[path, default: []].append(report)
+            return waiting[path]?.count == 1
+        }
+        lock.unlock()
+        for group in Dictionary(grouping: fresh, by: Self.volumeName).values {
+            queue.async {
+                for path in group { self.finish(path, self.read(path)) }
+            }
+        }
+    }
+
+    private func finish(_ path: String, _ status: Status) {
+        lock.lock()
+        known[path] = status
+        let reports = waiting.removeValue(forKey: path) ?? []
+        lock.unlock()
+        DispatchQueue.main.async { reports.forEach { $0(path, status) } }
+    }
+
+    private static func volumeName(_ path: String) -> String {
+        let parts = path.split(separator: "/", maxSplits: 2)
+        return parts.count > 1 && parts[0] == "Volumes" ? String(parts[1]) : ""
+    }
+
+    fileprivate static func readStatus(_ path: String) -> Status {
+        var info = stat()
+        guard lstat(path, &info) == 0, info.st_mode & S_IFMT == S_IFDIR else { return Status() }
+        return Status(identity: .init(volume: info.st_dev, inode: info.st_ino,
+                                      birthSec: info.st_birthtimespec.tv_sec,
+                                      birthNsec: info.st_birthtimespec.tv_nsec))
     }
 }
 
@@ -130,6 +204,40 @@ struct LastUsedChoices: Codable, Equatable {
     var openFolderPath: String?
     /// 最近用过的目录路径（最新在前，最多保留 8 条；前 2 条用于数字键 1–2 与菜单置顶）
     var recentFolderPaths: [String] = []
+
+    /// 面板打开时各档位的质量。上次用过的档位沿用上次的值，其余和右键菜单一样用默认值。
+    /// 3.1.2 及更早版本所有档位共用 0.85，会把它记到压缩和 HEIC 名下，这种记录不算用户选过。
+    func quality(for preset: ImageProcessPreset) -> Double {
+        guard preset == imagePreset, preset.supportsQuality, preset == .jpg || imageQuality != 0.85 else {
+            return preset.defaultQuality
+        }
+        return imageQuality
+    }
+
+    /// 目录从列表移除后，最近使用和连按记录都不再提到它
+    mutating func forgetFolder(_ path: String) {
+        recentFolderPaths.removeAll { $0 == path }
+        for key in Self.folderKeys where self[keyPath: key] == path { self[keyPath: key] = nil }
+    }
+
+    /// 目录重新定位后，记录跟到新位置
+    mutating func relocateFolder(from old: String, to new: String) {
+        var seen = Set<String>()
+        recentFolderPaths = recentFolderPaths.map { $0 == old ? new : $0 }.filter { seen.insert($0).inserted }
+        for key in Self.folderKeys where self[keyPath: key] == old { self[keyPath: key] = new }
+    }
+
+    private static let folderKeys: [WritableKeyPath<LastUsedChoices, String?>] =
+        [\.moveFolderPath, \.copyFolderPath, \.openFolderPath]
+}
+
+/// 连按 S / C / G 的目标：只认上次用过的那一个，不可用时不换成别的目录
+enum RememberedFolder: Equatable {
+    case unused
+    case ready(FolderItem)
+    case disabled(FolderItem)
+    /// 已不在常用目录里
+    case removed
 }
 
 /// 快捷面板 1–5 数字槽位（1–2 最近使用，3–5 固定目录）
@@ -240,7 +348,7 @@ struct AppConfig: Codable, Equatable {
     }
 
     /// 快捷面板数字键 1–5：1、2 为最近用过的目录，3–5 为固定常用目录（不重复 1、2）
-    func quickPanelFolderSlots() -> [FolderSlot] {
+    func quickPanelFolderSlots(probe: FolderProbe = .shared) -> [FolderSlot] {
         let enabled = folders.filter(\.isEnabled)
         var recent: [FolderItem] = []
         for path in lastChoices.recentFolderPaths {
@@ -250,7 +358,7 @@ struct AppConfig: Codable, Equatable {
             } else if recent.count < 2, !recent.contains(where: { $0.path == path }) {
                 let url = URL(fileURLWithPath: path, isDirectory: true)
                 let fallback = FolderItem(id: "recent." + path, name: url.lastPathComponent, path: path, isEnabled: true)
-                if !fallback.isMissing { recent.append(fallback) }
+                if probe.status(path)?.isMissing != true { recent.append(fallback) }
             }
             if recent.count == 2 { break }
         }
@@ -292,12 +400,25 @@ struct AppConfig: Codable, Equatable {
         return candidates.first
     }
 
-    /// 找最近一次使用的文件夹条目（如已从目录列表删掉则构造临时项）
+    func rememberedFolder(forPath path: String?) -> RememberedFolder {
+        guard let path, !path.isEmpty else { return .unused }
+        guard let folder = folders.first(where: { $0.path == path }) else { return .removed }
+        return folder.isEnabled ? .ready(folder) : .disabled(folder)
+    }
+
+    /// 上次用过、现在仍在列表里并且已启用的目录
     func folderItem(forPath path: String?) -> FolderItem? {
-        guard let path, !path.isEmpty else { return nil }
-        if let existing = folders.first(where: { $0.path == path }) { return existing.isEnabled ? existing : nil }
-        let url = URL(fileURLWithPath: path, isDirectory: true)
-        return FolderItem(id: "path." + path, name: url.lastPathComponent, path: path, isEnabled: true)
+        guard case .ready(let folder) = rememberedFolder(forPath: path) else { return nil }
+        return folder
+    }
+
+    /// W 可选的模板：只含已启用的，同一后缀取排在前面的那个，和新建时写入的内容一致
+    var newFileChoices: [(ext: String, baseName: String)] {
+        var seen = Set<String>()
+        return templates.filter(\.isEnabled).compactMap { template in
+            let ext = template.ext.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "."))
+            return seen.insert(ext).inserted ? (ext, template.baseName) : nil
+        }
     }
 }
 

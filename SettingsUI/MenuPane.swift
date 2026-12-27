@@ -82,7 +82,7 @@ extension MenuContext {
             return MenuContext(
                 scene: scene,
                 config: config,
-                cutPaths: [L10n.text("/别处/客户反馈汇总(GBK).zip")],
+                cut: CutSummary(id: "preview", count: 1, movable: 1),
                 undoTitle: sampleUndo,
                 folder: folder
             )

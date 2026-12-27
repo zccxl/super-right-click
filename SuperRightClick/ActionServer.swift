@@ -30,7 +30,10 @@ final class ActionServer: AppEngineProtocol {
     }
 
     var undoTitle: String? { UndoCenter.shared.currentTitle }
-    var cutPaths: [String] { ConfigStore.readCutPaths() }
+    private let cuts = CutState()
+    private let selections = ActionSelections()
+    var cutPaths: [String] { cuts.snapshot?.paths ?? [] }
+    var cutSummary: CutSummary? { cuts.snapshot?.summary(for: nil) }
 
     deinit {
         if let batchRenameObserver {
@@ -74,12 +77,29 @@ final class ActionServer: AppEngineProtocol {
 
     func readFinderContext(generation: UInt64, completion: @escaping (QuickPanelContext) -> Void) {
         FinderContextReader.shared.read(timeoutMs: 150) { result in
-            let undo = UndoCenter.shared.current
-            completion(QuickPanelContext(
-                generation: generation, isLoading: false, timedOut: result.timedOut,
-                selection: result.selection, folder: result.folder, totalBytes: result.totalBytes,
-                config: ConfigStore.load(), cutPaths: ConfigStore.readCutPaths(), undoTitle: undo?.title, undoID: undo?.id
-            ))
+            self.work.async {
+                let undo = UndoCenter.shared.current
+                var context = QuickPanelContext(
+                    generation: generation, isLoading: false, timedOut: result.timedOut,
+                    selection: result.selection, folder: result.folder, totalBytes: result.totalBytes,
+                    config: ConfigStore.load(), cutPaths: [], undoTitle: undo?.title, undoID: undo?.id
+                )
+                context.readFailure = result.failure
+                if !result.timedOut {
+                    let folder = context.workingFolder
+                    let id = UUID().uuidString
+                    let selection = self.selections.capture(id: id, urls: result.selection, folder: folder)
+                    context.selectionID = id
+                    context.canDeleteForever = selection.canDeleteForever
+                    let cut = self.cuts.snapshot
+                    let summary = cut?.summary(for: folder?.path)
+                    context.needsRecut = cut?.legacy == true
+                    context.cutID = summary?.id
+                    context.cutCount = summary?.count ?? 0
+                    context.movableCutCount = summary?.movable
+                }
+                completion(context)
+            }
         }
     }
 
@@ -97,6 +117,7 @@ final class ActionServer: AppEngineProtocol {
         configLock.lock()
         defer { configLock.unlock() }
         var config = ConfigStore.load()
+        guard config.folderItem(forPath: path) != nil else { return }
         var recent = config.lastChoices.recentFolderPaths.filter { $0 != path }
         recent.insert(path, at: 0)
         if recent.count > 8 { recent = Array(recent.prefix(8)) }
@@ -180,16 +201,27 @@ final class ActionServer: AppEngineProtocol {
             return nil
         }
         switch request.op {
-        case .sync:
+        case .sync, .prepareSelection:
+            var selection: ActionSelection?
+            if let id = request.selectionID, let paths = request.paths {
+                let urls = paths.map { URL(fileURLWithPath: $0, isDirectory: false) }
+                let folder = request.folder.map { URL(fileURLWithPath: $0, isDirectory: true) }
+                selection = selections.capture(id: id, urls: urls, folder: folder)
+            }
+            if request.op == .prepareSelection {
+                return try? JSONEncoder().encode(ChannelResponse(op: .prepareSelection))
+            }
             let undo = UndoCenter.shared.current
             return try? JSONEncoder().encode(ChannelResponse(
-                op: .sync, config: ConfigStore.load(), cut: ConfigStore.readCutPaths(),
-                undoTitle: undo?.title, undoID: undo?.id))
+                op: .sync, config: ConfigStore.load(), undoTitle: undo?.title, undoID: undo?.id,
+                cutSummary: cuts.snapshot?.summary(for: request.folder),
+                canDeleteForever: selection?.canDeleteForever))
         case .action:
             guard let kind = request.kind else { return nil }
             if isFirstTime(request.id) {
                 let action = ActionInfo(kind: kind, payload: request.payload,
-                                        urls: (request.paths ?? []).map { URL(fileURLWithPath: $0) })
+                                        urls: (request.paths ?? []).map { URL(fileURLWithPath: $0, isDirectory: false) },
+                                        selectionID: request.selectionID)
                 DispatchQueue.main.async { self.perform(action) }
             }
             return try? JSONEncoder().encode(ChannelResponse(
@@ -219,11 +251,33 @@ final class ActionServer: AppEngineProtocol {
         case .newFile: newFile(template: action.payload, in: urls.first)
         case .newFileNamed: newFileNamed(action.payload, in: urls.first)
         case .openIn: open(urls, inApp: action.payload)
-        case .moveTo: transfer(urls, to: action.payload, .move)
-        case .copyTo: transfer(urls, to: action.payload, .copy)
-        case .cut: cut(urls)
-        case .pasteHere: paste(into: urls.first)
-        case .cancelCut: cancelCut()
+        case .moveTo, .copyTo, .cut, .trash, .deleteForever:
+            guard let batch = selections.lookup(action.selectionID) else {
+                return show(.info, L10n.text("超右已就绪，请重新打开右键菜单或快捷面板"))
+            }
+            if let failure = batch.failure {
+                show(.failure, L10n.text("无法核实「%@」", failure.url.lastPathComponent), failure.problem.reason)
+                if failure.problem.isPrivacyBlock { Dialogs.showPrivacyGuide(for: failure.url) }
+                return
+            }
+            guard !urls.isEmpty, batch.matches(urls) else {
+                return show(.failure, L10n.text("无法核实选区，请在访达中重新选择"))
+            }
+            switch action.kind {
+            case .cut: saveCut(batch.files)
+            case .trash: trash(batch.files)
+            case .deleteForever: confirmDelete(urls, selection: batch.files)
+            default:
+                guard let path = action.payload else { return }
+                let copying = action.kind == .copyTo
+                transfer(batch.files, to: URL(fileURLWithPath: path, isDirectory: true),
+                         copying ? .copy : .move, copying ? L10n.text("复制") : L10n.text("移动"),
+                         confirmedFolder: action.confirmedFolder)
+            }
+        case .pasteHere: paste(into: urls.first, id: action.payload, selection: selections.lookup(action.selectionID))
+        case .cancelCut:
+            guard let id = action.payload else { return show(.info, L10n.text("请重新打开菜单后再试")) }
+            saveCut([], replacing: id)
         case .copyPath: copyText(urls.map(\.path), L10n.text("路径"))
         case .copyPathFormatted: copyPathFormatted(urls, payload: action.payload)
         case .copyName: copyText(urls.map(\.lastPathComponent), L10n.text("文件名"))
@@ -231,8 +285,6 @@ final class ActionServer: AppEngineProtocol {
         case .openFolder: openFolder(action.payload)
         case .compress: compress(urls)
         case .extract: extract(urls)
-        case .trash: trash(urls)
-        case .deleteForever: confirmDelete(urls)
         case .copyFile: copyFiles(urls)
         case .fileInfo: showInfo(urls)
         case .toggleHiddenItem: toggleHiddenItems(urls)
@@ -363,7 +415,7 @@ final class ActionServer: AppEngineProtocol {
 
     private func newFile(template id: String?, in folder: URL?) {
         let config = ConfigStore.load()
-        guard let folder, let template = config.templates.first(where: { $0.id == id }) else {
+        guard let folder, let template = config.templates.first(where: { $0.id == id && $0.isEnabled }) else {
             return show(.failure, L10n.text("没能新建文件"), L10n.text("设置里已经没有这个类型了"))
         }
         inBackground(L10n.text("正在新建文件")) {
@@ -404,7 +456,6 @@ final class ActionServer: AppEngineProtocol {
             $0.ext.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: ".")) == ext
         }
         let template = config.templates.first(where: { $0.isEnabled && matchesTemplate($0) })
-            ?? config.templates.first(where: matchesTemplate)
         let contents: Data
         if let template {
             if template.kind == .builtin {
@@ -450,8 +501,11 @@ final class ActionServer: AppEngineProtocol {
         let undoID = recordNewFile(output)
         let created = L10n.text("已新建「%@」", url.lastPathComponent)
         if config.autoRenameNewFile {
-            RenameBridge.begin(url) { outcome in
-                if case .stopped(let reason) = outcome { self.show(.info, created, reason) }
+            RenameBridge.begin(url, expected: output.snapshot?.root.identity) { outcome in
+                if case .stopped(let reason) = outcome {
+                    let notice = Notice(kind: .info, title: created, detail: reason)
+                    self.show(self.undoable(notice, id: undoID))
+                }
             }
         } else if config.autoOpenNewFile, NSWorkspace.shared.open(url) {
             return
@@ -490,40 +544,41 @@ final class ActionServer: AppEngineProtocol {
 
     // MARK: - 移动 / 复制 / 剪切 / 粘贴
 
-    private func transfer(_ sources: [URL], to path: String?, _ mode: FileOps.Mode) {
-        guard let path, !sources.isEmpty else { return }
-        transfer(sources, to: URL(fileURLWithPath: path, isDirectory: true), mode,
-                 mode == .copy ? L10n.text("复制") : L10n.text("移动"))
-    }
-
-    private func transfer(_ sources: [URL], to folder: URL, _ mode: FileOps.Mode, _ verb: String,
-                          expected: [String: FileIdentity]? = nil,
+    private func transfer(_ files: [FileSelection], to folder: URL, _ mode: FileOps.Mode, _ verb: String,
+                          expectedFolder: FileIdentity? = nil,
+                          confirmedFolder: FolderProbe.Status.Identity? = nil,
                           then finish: @escaping (TransferReport) -> Void = { _ in }) {
         inBackground(L10n.text("正在%@到「%@」", verb, folder.lastPathComponent)) {
             var report = TransferReport(verb: verb, folder: folder)
-            for source in sources {
-                let required = expected?[source.path]
-                if expected != nil, required == nil {
-                    report.failed.append((source, Problem(reason: L10n.text("剪切记录已变化，请重新剪切"), isGone: true)))
+            let target = expectedFolder ?? FileIdentity.capture(folder)
+            for file in files {
+                let source = URL(fileURLWithPath: file.path, isDirectory: file.identity.isDirectory)
+                guard let target, target.isDirectory, confirmedFolder?.matches(target) != false else {
+                    report.failed.append((source, Problem(reason: L10n.text("目标文件夹已变化，请重新选择"))))
                     continue
                 }
+                let parent = FileIdentity.capture(source.deletingLastPathComponent())
                 func remember(_ url: URL, _ identity: FileIdentity, _ snapshot: FileSnapshot?) {
                     if mode == .copy {
                         if let item = FileOps.Output(url: url, snapshot: snapshot).undoItem {
                             report.copies.append(item)
                         }
                     } else {
-                        report.transfers.append(.init(source: source, destination: url, identity: identity))
+                        report.transfers.append(.init(source: source, destination: url, identity: identity,
+                                                       parentIdentity: parent))
                     }
                 }
-                switch FileOps.transfer(source, into: folder, mode: mode, expected: required, onCommit: remember) {
+                switch FileOps.transfer(source, into: folder, mode: mode, expected: file.identity,
+                                        expectedFolder: target, onCommit: remember) {
                 case .done(let url):
                     report.done.append(source)
                     if url.lastPathComponent != source.lastPathComponent { report.renamed.append(url) }
                 case .alreadyThere:
                     report.alreadyThere.append(source)
                 case .failed(let problem):
-                    if problem.isPrivacyBlock, required == nil {
+                    if problem.isPrivacyBlock, expectedFolder == nil, !problem.isPartialMove,
+                       FileIdentity.capture(source)?.sameFile(as: file.identity) == true,
+                       FileIdentity.capture(folder)?.sameFile(as: target) == true {
                         let fallback = FinderBridge.transferDetailed(source, into: folder, mode: mode)
                         if let placed = fallback.destination {
                             report.done.append(source)
@@ -549,7 +604,7 @@ final class ActionServer: AppEngineProtocol {
             finish(report)
             let undoID = self.recordTransferUndo(report, mode: mode)
             self.show(self.undoable(report.notice, id: undoID))
-            if !report.done.isEmpty {
+            if expectedFolder == nil, !report.done.isEmpty {
                 self.recordFolderUsage(folder.path, kind: mode == .copy ? .copy : .move)
             }
             if let blocked = report.failed.first(where: { $0.problem.isPrivacyBlock }) {
@@ -577,42 +632,50 @@ final class ActionServer: AppEngineProtocol {
         return id
     }
 
-    private func cut(_ urls: [URL]) {
-        guard !urls.isEmpty else { return }
-        let files = urls.compactMap(FileSelection.init)
-        guard files.count == urls.count else {
-            return show(.failure, L10n.text("无法核实选中的文件，请重新选择"))
-        }
-        saveCut(files) {
-            self.show(.success, urls.count == 1 ? L10n.text("已剪切「%@」", urls[0].lastPathComponent) : L10n.text("已剪切 %@ 项", urls.count),
-                      L10n.text("到目标文件夹里右键，选「粘贴到此处」"))
-        }
-    }
-
-    private func cancelCut() {
-        saveCut([]) { self.show(.success, L10n.text("已取消剪切"), L10n.text("文件都还在原来的位置")) }
-    }
-
-    private func paste(into folder: URL?) {
-        guard let folder, let board = ConfigStore.readCutBoard(), !board.files.isEmpty else {
-            return show(.info, cutPaths.isEmpty ? L10n.text("没有剪切过的文件") : L10n.text("旧的剪切记录无法核实，请重新剪切"))
-        }
-        let urls = board.files.map { URL(fileURLWithPath: $0.path) }
-        let identities = Dictionary(board.files.map { ($0.path, $0.identity) }, uniquingKeysWith: { first, _ in first })
-        transfer(urls, to: folder, .move, L10n.text("粘贴"), expected: identities) { report in
-            guard ConfigStore.readCutBoard()?.id == board.id else { return }
-            let retry = Set(report.failed.filter { !$0.problem.isGone }.map(\.source.path))
-            self.saveCut(board.files.filter { retry.contains($0.path) }) {}
+    private func saveCut(_ files: [FileSelection], replacing expectedID: String? = nil) {
+        let job = begin(L10n.text("正在更新剪切记录"))
+        cuts.save(files, replacing: expectedID) { result in
+            defer { self.end(job) }
+            switch result {
+            case .success:
+                if files.isEmpty {
+                    self.show(.success, L10n.text("已取消剪切"))
+                } else {
+                    let title = files.count == 1
+                        ? L10n.text("已剪切「%@」", (files[0].path as NSString).lastPathComponent)
+                        : L10n.text("已剪切 %@ 项", files.count)
+                    self.show(.success, title, L10n.text("到目标文件夹里右键，选「粘贴到此处」"))
+                }
+            case .failure(let error):
+                self.show(.failure, L10n.text("没能更新剪切记录"), Problem(error).reason)
+            }
         }
     }
 
-    private func saveCut(_ files: [FileSelection], then: () -> Void) {
-        do {
-            try ConfigStore.writeCutBoard(files)
-            onStateChanged?()
-            then()
-        } catch {
-            show(.failure, L10n.text("没能记住剪切的文件"), Problem(error).reason)
+    private func paste(into folder: URL?, id: String?, selection: ActionSelection?) {
+        guard let id, let folder, let target = selection?.folder,
+              target.path.utf8.elementsEqual(folder.path.utf8), target.identity.isDirectory else {
+            return show(.info, L10n.text("请重新打开右键菜单或快捷面板后再试"))
+        }
+        let job = begin(L10n.text("正在核对剪切记录"))
+        cuts.claim(id) { result in
+            defer { self.end(job) }
+            switch result {
+            case .failure(let problem):
+                self.show(.info, problem.reason)
+            case .success(let board):
+                self.transfer(board.files, to: folder, .move, L10n.text("粘贴"),
+                              expectedFolder: target.identity) { report in
+                    let retry = Set(report.failed.filter { $0.problem.canRetryTransfer }.map(\.source.path))
+                    let writeJob = self.begin(L10n.text("正在更新剪切记录"))
+                    self.cuts.finish(board, retry: retry) { outcome in
+                        self.end(writeJob)
+                        if case .failure(let error) = outcome {
+                            self.show(.failure, L10n.text("没能更新剪切记录"), Problem(error).reason)
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -680,16 +743,18 @@ final class ActionServer: AppEngineProtocol {
 
     // MARK: - 删除
 
-    private func trash(_ urls: [URL]) {
-        guard !urls.isEmpty else { return }
+    private func trash(_ files: [FileSelection]) {
         inBackground(L10n.text("正在移到废纸篓")) {
-            var trashed: [(source: URL, trashed: URL, identity: FileIdentity)] = []
+            var trashed: [UndoCenter.TrashItem] = []
             var failed: [(source: URL, problem: Problem)] = []
-            for source in urls {
+            for file in files {
+                let source = URL(fileURLWithPath: file.path, isDirectory: file.identity.isDirectory)
                 do {
-                    let result = try FileOps.trash(source)
+                    let parent = FileIdentity.capture(source.deletingLastPathComponent())
+                    let result = try FileOps.trash(source, expected: file.identity)
                     if let trashedURL = result.trashed {
-                        trashed.append((source, trashedURL, result.identity))
+                        trashed.append(.init(source: source, trashedURL: trashedURL,
+                                             identity: result.identity, parentIdentity: parent))
                     } else {
                         failed.append((source, Problem(reason: L10n.text("已经移到废纸篓，但系统没有返回落点，无法撤销"))))
                     }
@@ -701,9 +766,7 @@ final class ActionServer: AppEngineProtocol {
         } then: { (trashed, failed) in
             var undoID: String?
             if !trashed.isEmpty {
-                undoID = UndoCenter.shared.record(.trash(items: trashed.map {
-                    UndoCenter.TrashItem(source: $0.source, trashedURL: $0.trashed, identity: $0.identity)
-                }))
+                undoID = UndoCenter.shared.record(.trash(items: trashed))
                 self.onStateChanged?()
             }
             if failed.isEmpty {
@@ -723,11 +786,9 @@ final class ActionServer: AppEngineProtocol {
         }
     }
 
-    private func confirmDelete(_ urls: [URL]) {
-        guard !urls.isEmpty else { return }
-        let selection = urls.compactMap(FileSelection.init)
-        guard selection.count == urls.count else {
-            return show(.failure, L10n.text("无法核实选中的文件"), L10n.text("请重新选择后再试"))
+    private func confirmDelete(_ urls: [URL], selection: [FileSelection]) {
+        guard selection.allSatisfy({ $0.identity.canDeleteForever }) else {
+            return show(.failure, L10n.text("无法彻底删除"), Problem.cannotDeleteForever.reason)
         }
         Dialogs.confirmDelete(urls) { self.deleteForever(selection) }
     }
@@ -757,7 +818,9 @@ final class ActionServer: AppEngineProtocol {
     private func copyText(_ lines: [String], _ what: String) {
         let pasteboard = NSPasteboard.general
         pasteboard.clearContents()
-        pasteboard.writeObjects(lines.map { $0 as NSString })
+        guard pasteboard.setString(lines.joined(separator: "\n"), forType: .string) else {
+            return show(.failure, L10n.text("无法写入剪贴板"))
+        }
         show(.success, lines.count == 1 ? L10n.text("已复制%@", what) : L10n.text("已复制 %@ 个%@", lines.count, what),
              lines.count == 1 ? lines[0] : nil)
     }
@@ -768,7 +831,9 @@ final class ActionServer: AppEngineProtocol {
         let lines = urls.map { format.format($0) }
         let pasteboard = NSPasteboard.general
         pasteboard.clearContents()
-        pasteboard.setString(lines.joined(separator: "\n"), forType: .string)
+        guard pasteboard.setString(lines.joined(separator: "\n"), forType: .string) else {
+            return show(.failure, L10n.text("无法写入剪贴板"))
+        }
         recordLastPathFormat(format)
         let title = lines.count == 1
             ? L10n.text("已复制路径（%@）", format.shortLabel)
@@ -781,7 +846,9 @@ final class ActionServer: AppEngineProtocol {
         guard !urls.isEmpty else { return }
         let pasteboard = NSPasteboard.general
         pasteboard.clearContents()
-        pasteboard.writeObjects(urls.map { $0 as NSURL })
+        guard pasteboard.writeObjects(urls.map { $0 as NSURL }) else {
+            return show(.failure, L10n.text("无法写入剪贴板"))
+        }
         show(.success, L10n.text("已复制 %@ 项，按 ⌘V 粘贴", urls.count))
     }
 
@@ -861,6 +928,11 @@ final class ActionServer: AppEngineProtocol {
         let products = result.products
         let failed = result.failed
         let skipped = result.skipped
+        var reasons = skipped.prefix(2).map { L10n.text("「%@」：%@", $0.source.lastPathComponent, $0.reason) }
+        if skipped.count > reasons.count {
+            reasons.append(L10n.text("另跳过 %@ 项", skipped.count - reasons.count))
+        }
+        let skipDetail = reasons.isEmpty ? nil : reasons.joined(separator: "\n")
         let undoID = result.undoID
         if !products.isEmpty { onStateChanged?() }
 
@@ -869,7 +941,7 @@ final class ActionServer: AppEngineProtocol {
                 if skipped.isEmpty {
                     show(.info, L10n.text("没有处理任何图片"))
                 } else {
-                    show(.info, L10n.text("这些图片已经足够小"), L10n.text("没有生成更大的文件"))
+                    show(.info, L10n.text("已跳过 %@ 张图片", skipped.count), skipDetail)
                 }
                 return
             }
@@ -881,10 +953,7 @@ final class ActionServer: AppEngineProtocol {
             case .compressStandard: title = L10n.text("已压缩 %@ 张图片", products.count)
             case .compressSmall: title = L10n.text("已压缩 %@ 张图片", products.count)
             }
-            let detail = skipped.isEmpty
-                ? nil
-                : L10n.text("另外 %@ 张已经足够小，没有生成更大的文件", skipped.count)
-            let notice = Notice(kind: .success, title: title, detail: detail)
+            let notice = Notice(kind: .success, title: title, detail: skipDetail)
             show(undoable(notice, id: undoID))
             return
         }
@@ -893,9 +962,8 @@ final class ActionServer: AppEngineProtocol {
         var notice = Notice.failure(verb, done: products.count,
                                     failed.map { ($0.source.lastPathComponent, $0.problem) })
         notice = undoable(notice, id: undoID)
-        if !skipped.isEmpty {
-            let extra = L10n.text("另外 %@ 张已经足够小，没有生成更大的文件", skipped.count)
-            notice.detail = [notice.detail, extra].compactMap { $0 }.joined(separator: "\n")
+        if let skipDetail {
+            notice.detail = [notice.detail, skipDetail].compactMap { $0 }.joined(separator: "\n")
         }
         show(notice)
     }
@@ -936,8 +1004,7 @@ final class ActionServer: AppEngineProtocol {
         let jobID = begin(L10n.text("正在批量改名"))
         work.async {
             defer { DispatchQueue.main.async { self.end(jobID) } }
-            let urls = request.files.map { URL(fileURLWithPath: $0.path) }
-            let plan = BatchRenamePlan.build(urls: urls, rules: request.rules, checkExistingOnDisk: true)
+            let plan = request.makePlan()
             guard plan.canExecute else {
                 let failed: [BatchRenameFinishPayload.FailedItem]
                 if plan.changedCount == 0 {
@@ -946,7 +1013,8 @@ final class ActionServer: AppEngineProtocol {
                 } else {
                     failed = plan.changedItems.map { item in
                         .init(fileName: item.originalName,
-                              reason: item.conflict?.message ?? L10n.text("同批里有冲突，未执行"))
+                              reason: item.conflict?.message ?? L10n.text("同批里有冲突，未执行"),
+                              sourcePath: item.sourceURL.path)
                     }
                 }
                 self.postBatchRenameFinish(requestID: request.requestID, succeededCount: 0,
@@ -968,7 +1036,7 @@ final class ActionServer: AppEngineProtocol {
             }
             let failedItems = result.failed.map {
                 BatchRenameFinishPayload.FailedItem(fileName: $0.source.lastPathComponent,
-                                                    reason: $0.problem.reason)
+                                                    reason: $0.problem.reason, sourcePath: $0.source.path)
             }
             let effectiveFailedItems = failedItems.isEmpty && result.succeeded.isEmpty
                 ? [BatchRenameFinishPayload.FailedItem(fileName: "", reason: L10n.text("没有需要改名的文件"))]
@@ -990,7 +1058,8 @@ final class ActionServer: AppEngineProtocol {
                                            succeededCount: result.succeeded.count,
                                            failedItems: effectiveFailedItems,
                                            privacyBlockedPath: privacyPath,
-                                           permissionDeniedFolder: permissionFolder)
+                                           permissionDeniedFolder: permissionFolder,
+                                           completed: result.succeeded.map { ($0.source.path, $0.destination.path) })
                 if effectiveFailedItems.isEmpty {
                     let title = result.succeeded.count == 1
                         ? L10n.text("已改名「%@」", result.succeeded[0].destination.lastPathComponent)
@@ -1026,7 +1095,8 @@ final class ActionServer: AppEngineProtocol {
 
     private func postBatchRenameFinish(requestID: String, succeededCount: Int,
                                        failedItems: [BatchRenameFinishPayload.FailedItem],
-                                       privacyBlockedPath: String?, permissionDeniedFolder: String?) {
+                                       privacyBlockedPath: String?, permissionDeniedFolder: String?,
+                                       completed: [(String, String)] = []) {
         let payload = BatchRenameFinishPayload(requestID: requestID, succeededCount: succeededCount,
                                                failedItems: failedItems,
                                                privacyBlockedPath: privacyBlockedPath,
@@ -1034,7 +1104,9 @@ final class ActionServer: AppEngineProtocol {
         guard let data = try? JSONEncoder().encode(payload) else { return }
         let post = {
             NotificationCenter.default.post(name: .srcBatchRenameFinish, object: nil,
-                                            userInfo: ["data": data])
+                                            userInfo: ["data": data,
+                                                       "completedPaths": completed.map { $0.0 },
+                                                       "completedDestinations": Dictionary(completed, uniquingKeysWith: { first, _ in first })])
         }
         if Thread.isMainThread { post() } else { DispatchQueue.main.async(execute: post) }
     }

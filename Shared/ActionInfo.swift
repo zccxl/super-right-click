@@ -32,6 +32,16 @@ struct ActionInfo {
     let kind: ActionKind
     var payload: String?
     var urls: [URL] = []
+    /// 绑定打开菜单或面板时的选区，与点击去重和剪切批次分别校验。
+    var selectionID: String?
+    /// 快捷面板已复核的目录。后台开始传输时还需核对同一份身份。
+    var confirmedFolder: FolderProbe.Status.Identity?
+}
+
+struct CutSummary: Codable, Equatable {
+    let id: String
+    let count: Int
+    let movable: Int
 }
 
 // MARK: - 本地通道上的消息（一行 JSON 一条）
@@ -40,6 +50,8 @@ struct ChannelRequest: Codable {
     enum Op: String, Codable {
         /// 取配置、剪切状态和当前可撤销标题
         case sync
+        /// 大选区在后台登记，避免把文件路径放进限时的菜单同步请求。
+        case prepareSelection
         /// 执行一个动作
         case action
     }
@@ -49,13 +61,16 @@ struct ChannelRequest: Codable {
     var kind: ActionKind?
     var payload: String?
     var paths: [String]?
+    var selectionID: String?
+    var folder: String?
 }
 
 struct ChannelResponse: Codable {
     var op: ChannelRequest.Op
     var config: AppConfig?
-    var cut: [String]?
     /// 当前可撤销操作的简短标题（例如「移动 2 项到「归档·2026项目」」），无则为 nil
     var undoTitle: String?
     var undoID: String?
+    var cutSummary: CutSummary?
+    var canDeleteForever: Bool?
 }

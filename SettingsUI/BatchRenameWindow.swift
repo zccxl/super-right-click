@@ -15,13 +15,15 @@ struct BatchRenameWindowView: View {
     @State private var activeRequestID: String?
     @State private var completedCount = 0
     @State private var totalCount = 0
-    @State private var failedItems: [BatchRenameFinishPayload.FailedItem] = []
+    @State private var session = BatchRenameSession()
+    @State private var locationError: String?
     @State private var permissionDeniedFolder: String?
     @State private var privacyBlockedPath: String?
     @FocusState private var focusedField: RuleFocus?
     @Environment(\.colorScheme) private var colorScheme
 
     private var isRunning: Bool { activeRequestID != nil }
+    private var rulesDisabled: Bool { isRunning || session.isFinished || session.resultError != nil }
 
     private var numberValidationError: String? {
         guard rules.numberEnabled else { return nil }
@@ -44,17 +46,16 @@ struct BatchRenameWindowView: View {
         return r
     }
 
-    @State private var plan = BatchRenamePlan(items: [])
     @State private var plannedRules: BatchRenameRules?
     @State private var selection: (files: [FileSelection], sources: BatchRenamePlan.Sources)?
     @State private var selectionError: String?
 
     private var topErrorMessage: String? {
-        selectionError ?? numberValidationError ?? plan.firstErrorMessage
+        selectionError ?? session.resultError ?? numberValidationError ?? session.blockingConflict?.message
     }
 
     private var canSubmit: Bool {
-        !isRunning && plannedRules == effectiveRules && topErrorMessage == nil && plan.canExecute
+        !rulesDisabled && plannedRules == effectiveRules && topErrorMessage == nil && session.plan.changedCount > 0
     }
 
     // 只在打开工作台时采集一次。改动规则只取消预览计算，不重新认领同名文件。
@@ -74,13 +75,14 @@ struct BatchRenameWindowView: View {
     }
 
     private func updatePreview(for requested: BatchRenameRules) async {
-        guard !isRunning, let sources = selection?.sources, plannedRules != requested else { return }
+        guard !rulesDisabled, let sources = selection?.sources, plannedRules != requested else { return }
         if plannedRules != nil {
             try? await Task.sleep(nanoseconds: 100_000_000)
         }
         guard !Task.isCancelled else { return }
+        let current = session
         let preview = Task.detached(priority: .userInitiated) {
-            BatchRenamePlan.build(sources: sources, rules: requested)
+            current.preview(sources: sources, rules: requested)
         }
         let result = await withTaskCancellationHandler {
             await preview.value
@@ -88,20 +90,22 @@ struct BatchRenameWindowView: View {
             preview.cancel()
         }
         guard !isRunning, !Task.isCancelled, requested == effectiveRules else { return }
-        plan = result
+        session.updatePreview(result)
         plannedRules = requested
+        locationError = nil
     }
 
     var body: some View {
-        let currentPlan = plan
         VStack(spacing: 0) {
             headerBar
             Divider().overlay(PrismUI.line)
-            rulesSection
-            previewTable(currentPlan)
+            if !session.isFinished {
+                rulesSection.disabled(rulesDisabled)
+            }
+            previewTable
                 .padding(.horizontal, 16)
             troubleSection
-            bottomBar(currentPlan)
+            bottomBar(session.plan)
         }
         .background(PrismUI.windowBg)
         .frame(minWidth: 608, idealWidth: 740, maxWidth: .infinity,
@@ -138,10 +142,12 @@ struct BatchRenameWindowView: View {
         HStack(spacing: 10) {
             Image(nsImage: MenuIconFactory.prismIcon("rename", size: 20, isDark: colorScheme == .dark))
                 .frame(width: 20, height: 20)
-            Text(L10n.text("批量改名"))
+            Text(session.hasResults ? L10n.text("本次结果") : L10n.text("批量改名"))
                 .font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(PrismUI.ink)
-            Text(L10n.text("已选 %@ 项", urls.count))
+            Text(session.hasResults && !session.isFinished
+                 ? L10n.text("修改规则只影响待处理项")
+                 : L10n.text("已选 %@ 项", urls.count))
                 .font(.system(size: 12))
                 .foregroundStyle(PrismUI.muted)
             Spacer()
@@ -162,7 +168,7 @@ struct BatchRenameWindowView: View {
                 .overlay { Capsule().strokeBorder(PrismUI.line, lineWidth: 1) }
             }
             .buttonStyle(.plain)
-            .disabled(isRunning)
+            .disabled(rulesDisabled)
             .help(L10n.text("开启时只修改主文件名，保护最后一个扩展名不被误改"))
         }
         .padding(.leading, 78)
@@ -307,7 +313,7 @@ struct BatchRenameWindowView: View {
 
     // MARK: - 双栏实时对照表（旧名:新名 ≈ 1:1.16，变化段青色高亮，扩展名独立灰显）
 
-    private func previewTable(_ currentPlan: BatchRenamePlan) -> some View {
+    private var previewTable: some View {
         VStack(spacing: 0) {
             GeometryReader { geo in
                 let usable = max(200, geo.size.width - 22 - 24 - 12)
@@ -333,8 +339,8 @@ struct BatchRenameWindowView: View {
 
                     ScrollView {
                         LazyVStack(spacing: 0) {
-                            ForEach(currentPlan.items.indices, id: \.self) { idx in
-                                renameRow(item: currentPlan.items[idx], index: idx, oldW: oldW, newW: newW)
+                            ForEach(session.rows.indices, id: \.self) { idx in
+                                renameRow(item: session.rows[idx], index: idx, oldW: oldW, newW: newW)
                             }
                         }
                     }
@@ -351,10 +357,16 @@ struct BatchRenameWindowView: View {
     }
 
     private func renameRow(item: BatchRenameItem, index: Int, oldW: CGFloat, newW: CGFloat) -> some View {
-        HStack(spacing: 6) {
+        let sourcePath = item.sourceURL.path
+        let destination = session.completedDestinations[sourcePath]
+        let location = destination.map { URL(fileURLWithPath: $0, isDirectory: item.isDirectory) } ?? item.sourceURL
+        let failure = !isRunning && session.lastRules == plannedRules ? session.failures[sourcePath] : nil
+        let newName = destination == nil ? item.newName : location.lastPathComponent
+        let conflict = destination == nil && failure == nil ? item.conflict : nil
+        return HStack(spacing: 6) {
             // 左栏：原文件名 + 独立扩展名
             HStack(spacing: 6) {
-                Image(nsImage: NSWorkspace.shared.icon(forFile: item.sourceURL.path))
+                Image(nsImage: NSWorkspace.shared.icon(forFile: location.path))
                     .resizable()
                     .frame(width: 18, height: 18)
                 Group {
@@ -366,41 +378,55 @@ struct BatchRenameWindowView: View {
                 .truncationMode(.middle)
             }
             .frame(width: oldW, alignment: .leading)
+            .help(sourcePath)
 
             Image(systemName: "arrow.right")
                 .font(.system(size: 11))
                 .foregroundStyle(PrismUI.dim)
                 .frame(width: 24)
 
-            // 右栏：差异高亮新名或冲突标红
-            Group {
-                if let conflict = item.conflict {
+            HStack(spacing: 6) {
+                VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 5) {
-                        Text(shortConflictTag(conflict))
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(PrismUI.warn)
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 1)
-                            .background(Color.red.opacity(0.14), in: RoundedRectangle(cornerRadius: 4))
-                        Text(item.newName)
-                            .font(.system(size: 12.5))
-                            .foregroundStyle(PrismUI.warn)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                    }
-                } else if item.changed {
-                    highlightedNewName(for: item)
-                        .font(.system(size: 12.5))
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                } else {
-                    Group {
-                        Text(item.newBase).foregroundStyle(PrismUI.dim)
-                        + (item.newExt.isEmpty ? Text("") : Text(".\(item.newExt)").foregroundStyle(PrismUI.dim.opacity(0.85)))
+                        if destination != nil {
+                            Text(L10n.text("已完成")).foregroundStyle(PrismUI.cyan)
+                            Text(location.lastPathComponent).foregroundStyle(PrismUI.ink)
+                        } else if let conflict {
+                            Text(shortConflictTag(conflict))
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(PrismUI.warn)
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 1)
+                                .background(Color.red.opacity(0.14), in: RoundedRectangle(cornerRadius: 4))
+                            Text(item.newName).foregroundStyle(PrismUI.warn)
+                        } else if item.changed {
+                            if failure != nil { Text(L10n.text("失败")).foregroundStyle(PrismUI.warn) }
+                            highlightedNewName(for: item)
+                        } else {
+                            if session.hasResults { Text(L10n.text("无需改名")).foregroundStyle(PrismUI.muted) }
+                            Text(item.newBase).foregroundStyle(PrismUI.dim)
+                            + (item.newExt.isEmpty ? Text("") : Text(".\(item.newExt)").foregroundStyle(PrismUI.dim.opacity(0.85)))
+                        }
                     }
                     .font(.system(size: 12.5))
                     .lineLimit(1)
                     .truncationMode(.middle)
+                    .help(newName)
+                    if let failure {
+                        Text(failure)
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(PrismUI.warn)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .padding(.vertical, 5)
+                if session.hasResults {
+                    Spacer(minLength: 0)
+                    Button(L10n.text("定位")) { reveal(location, sourcePath: sourcePath) }
+                        .controlSize(.small)
+                        .disabled(isRunning)
+                        .help(location.path)
+                        .accessibilityLabel(L10n.text("在访达中定位「%@」", location.lastPathComponent))
                 }
             }
             .frame(width: newW, alignment: .leading)
@@ -408,8 +434,25 @@ struct BatchRenameWindowView: View {
         .padding(.horizontal, 11)
         .frame(minHeight: 33)
         .background(index.isMultiple(of: 2) ? Color.clear : PrismUI.cardBg)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(L10n.text("原名 %@，新名 %@", item.originalName, item.newName) + (item.conflict.map { L10n.text("，冲突：%@", $0.message) } ?? ""))
+        .accessibilityElement(children: session.hasResults ? .contain : .ignore)
+        .accessibilityLabel(L10n.text("原名 %@，新名 %@", item.originalName, newName)
+                            + (conflict.map { L10n.text("，冲突：%@", $0.message) } ?? ""))
+    }
+
+    private func reveal(_ location: URL, sourcePath: String) {
+        guard let original = selection?.files.first(where: { $0.path == sourcePath }) else { return }
+        Task {
+            let matches = await Task.detached(priority: .userInitiated) {
+                FileIdentity.capture(location)?.sameFile(as: original.identity) == true
+            }.value
+            guard !isRunning else { return }
+            guard matches else {
+                locationError = L10n.text("「%@」的位置或身份已变化，请在访达中核对", location.lastPathComponent)
+                return
+            }
+            locationError = nil
+            NSWorkspace.shared.activateFileViewerSelecting([location])
+        }
     }
 
     /// 精确计算旧主名与新主名的公共前后缀，对变化部分用青色粗体高亮，扩展名独立灰显
@@ -449,7 +492,7 @@ struct BatchRenameWindowView: View {
 
     @ViewBuilder
     private var troubleSection: some View {
-        if let err = topErrorMessage {
+        if let err = topErrorMessage ?? locationError {
             HStack(spacing: 6) {
                 Image(systemName: "exclamationmark.triangle.fill")
                 Text(err)
@@ -459,7 +502,7 @@ struct BatchRenameWindowView: View {
             .foregroundStyle(PrismUI.warn)
             .padding(.horizontal, 18)
             .padding(.top, 8)
-        } else if let folder = permissionDeniedFolder {
+        } else if let folder = permissionDeniedFolder, session.lastRules == plannedRules {
             HStack(spacing: 8) {
                 Image(systemName: "lock.fill").foregroundStyle(PrismUI.warn)
                 Text(L10n.text("「%@」里没有写入权限，请在访达检查权限或前往系统设置授权。", folder))
@@ -473,26 +516,13 @@ struct BatchRenameWindowView: View {
             }
             .padding(.horizontal, 18)
             .padding(.top, 8)
-        } else if !failedItems.isEmpty {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(L10n.text("以下 %@ 项没能改名（关闭占用文件后可重试）：", failedItems.count))
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(PrismUI.warn)
-                ForEach(failedItems.prefix(4), id: \.fileName) { item in
-                    Text(L10n.text("• %@：%@", item.fileName, item.reason))
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(PrismUI.warn)
-                        .lineLimit(1)
-                }
-                if failedItems.count > 4 {
-                    Text(L10n.text("……还有 %@ 项", failedItems.count - 4))
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(PrismUI.muted)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 18)
-            .padding(.top, 8)
+        } else if session.hasResults && session.plan.hasErrors {
+            Text(L10n.text("已有同名文件，重试时会逐组检查"))
+                .font(.system(size: 12))
+                .foregroundStyle(PrismUI.warn)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 18)
+                .padding(.top, 8)
         }
     }
 
@@ -522,6 +552,12 @@ struct BatchRenameWindowView: View {
                 Text(L10n.text("先解决上方问题"))
                     .font(.system(size: 12.5, weight: .medium))
                     .foregroundStyle(PrismUI.warn)
+            } else if session.hasResults {
+                Text(session.isFinished
+                     ? L10n.text("已改名 %@ 项", session.completedDestinations.count)
+                     : L10n.text("已完成 %@ 项，%@ 项待处理", session.completedDestinations.count, session.failures.count))
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(PrismUI.ink)
             } else if currentPlan.changedCount > 0 {
                 Text(L10n.text("将改名 %@ 项", currentPlan.changedCount))
                     .font(.system(size: 13, weight: .semibold))
@@ -534,14 +570,14 @@ struct BatchRenameWindowView: View {
 
             Spacer()
 
-            Button(L10n.text("取消")) { onClose() }
+            Button(session.hasResults ? L10n.text("关闭") : L10n.text("取消")) { onClose() }
                 .disabled(isRunning)
 
-            Button(currentPlan.changedCount > 0 ? L10n.text("改名 %@ 项  ⌘↩", currentPlan.changedCount) : L10n.text("改名  ⌘↩")) {
-                submitRename()
+            if !session.isFinished && session.resultError == nil {
+                Button(submitTitle) { submitRename() }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(!canSubmit)
             }
-            .buttonStyle(.borderedProminent)
-            .disabled(!canSubmit)
         }
         .padding(.horizontal, 16)
         .frame(height: 56)
@@ -549,8 +585,15 @@ struct BatchRenameWindowView: View {
 
     // MARK: - 快捷键与主程序闭环通信
 
+    private var submitTitle: String {
+        if session.lastRules == effectiveRules { return L10n.text("仅重试失败项  ⌘↩") }
+        return session.plan.changedCount > 0
+            ? L10n.text("改名 %@ 项  ⌘↩", session.plan.changedCount)
+            : L10n.text("改名  ⌘↩")
+    }
+
     private func jumpToRule(_ index: Int) {
-        guard !isRunning else { return }
+        guard !rulesDisabled else { return }
         switch index {
         case 1:
             rules.replaceEnabled = true
@@ -567,25 +610,15 @@ struct BatchRenameWindowView: View {
     }
 
     private func submitRename() {
-        let current = plan
         guard canSubmit, let selection else { return }
-        let reqID = UUID().uuidString
-        activeRequestID = reqID
+        let req = session.request(files: selection.files, rules: effectiveRules)
+        guard let data = try? JSONEncoder().encode(req) else { return }
+        activeRequestID = req.requestID
         completedCount = 0
-        totalCount = current.changedCount
-        failedItems = []
+        totalCount = session.plan.changedCount
+        locationError = nil
         permissionDeniedFolder = nil
         privacyBlockedPath = nil
-
-        let req = BatchRenameExecuteRequest(
-            requestID: reqID,
-            files: selection.files,
-            rules: effectiveRules
-        )
-        guard let data = try? JSONEncoder().encode(req) else {
-            activeRequestID = nil
-            return
-        }
         NotificationCenter.default.post(
             name: .srcBatchRenameExecute,
             object: nil,
@@ -603,18 +636,16 @@ struct BatchRenameWindowView: View {
     }
 
     private func handleFinish(_ note: Notification) {
-        guard let reqID = activeRequestID,
+        guard let reqID = activeRequestID, let plannedRules,
               let data = note.userInfo?["data"] as? Data,
               let payload = try? JSONDecoder().decode(BatchRenameFinishPayload.self, from: data),
               payload.requestID == reqID else { return }
+        session.finish(payload, rules: plannedRules,
+                       completedPaths: note.userInfo?["completedPaths"] as? [String],
+                       destinations: note.userInfo?["completedDestinations"] as? [String: String])
+        permissionDeniedFolder = payload.permissionDeniedFolder
+        privacyBlockedPath = payload.privacyBlockedPath
         activeRequestID = nil
-        if payload.isAllSucceeded {
-            onClose()
-        } else {
-            failedItems = payload.failedItems
-            permissionDeniedFolder = payload.permissionDeniedFolder
-            privacyBlockedPath = payload.privacyBlockedPath
-        }
     }
 
     private func hasInvalidChars(_ str: String) -> Bool {
@@ -625,6 +656,7 @@ struct BatchRenameWindowView: View {
         switch conflict {
         case .invalidCharacters: return L10n.text("非法字符")
         case .emptyName: return L10n.text("空名称")
+        case .overlappingSelection: return L10n.text("父子重叠")
         case .duplicateTarget: return L10n.text("重名")
         case .occupiedByUnselected: return L10n.text("已有同名")
         }

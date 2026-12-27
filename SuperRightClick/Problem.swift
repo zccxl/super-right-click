@@ -10,9 +10,16 @@ struct Problem: Error, Equatable {
     /// 原来的东西已经没了，重试没有意义
     var isGone = false
     var isWriteDenied = false
+    /// 跨卷移动的副本已经发布，再次粘贴会多出一个副本。
+    var isPartialMove = false
+    var canRetryTransfer: Bool { !isGone && !isPartialMove }
+    /// 隔离操作失败时的实际恢复位置，可能是另一个编号名。
+    var recoveryURL: URL?
 
     static let gone = Problem(reason: L10n.text("原文件已经不在了"), isGone: true)
     static let noPermission = Problem(reason: L10n.text("没有权限"), isWriteDenied: true)
+    static let parentChanged = Problem(reason: L10n.text("原来的文件夹已变化或暂时不可用，请恢复原文件夹后重试"))
+    static let cannotDeleteForever = Problem(reason: L10n.text("只支持彻底删除普通文件或符号链接，文件夹和包请移到废纸篓"))
 
     static func cannotWrite(_ folder: URL) -> Problem {
         Problem(reason: L10n.text("「%@」里没有写入权限", folder.lastPathComponent), isWriteDenied: true)

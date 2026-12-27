@@ -116,7 +116,11 @@ enum TestCore {
         run("旧撤销入口与访达真实落点", testUndoTokenAndFinderResult)
         run("批量转图的撤销快照与低质量压缩", testImageRegression)
         run("混合选区与停用目录", testPanelSelection)
+        run("访达回复、等待按键、慢目录与面板预检", testPanelFixes)
         run("访达菜单选区、目标目录和动作回收", testMenuSelection)
+        run("目录删除、身份核验与撤销恢复", testFileSafetyFixes)
+        run("剪切批次、选区与小体积同步", testActionState)
+        run("多帧图片、预估、PDF 与改名重试", testMediaFixes)
         if CommandLine.arguments.contains("--include-system-trash") {
             run("系统废纸篓移回", testSystemTrash)
         }

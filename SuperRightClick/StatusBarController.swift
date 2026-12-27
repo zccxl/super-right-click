@@ -121,8 +121,8 @@ final class StatusBarController: NSObject {
                     }
                 }
             },
-            onCancelCut: { [weak self] in
-                ActionServer.shared.perform(ActionInfo(kind: .cancelCut))
+            onCancelCut: { [weak self] id in
+                ActionServer.shared.perform(ActionInfo(kind: .cancelCut, payload: id))
                 self?.popoverPanel?.reloadState()
             },
             onOpenQuickPanel: { [weak self] in
@@ -253,7 +253,7 @@ private final class StatusPopoverPanel: NSPanel {
     private let stack = NSStackView()
 
     private let onUndo: (String) -> Void
-    private let onCancelCut: () -> Void
+    private let onCancelCut: (String) -> Void
     private let onOpenQuickPanel: () -> Void
     private let onOpenSettings: () -> Void
     private let onQuit: () -> Void
@@ -268,7 +268,7 @@ private final class StatusPopoverPanel: NSPanel {
     override var canBecomeMain: Bool { false }
 
     init(onUndo: @escaping (String) -> Void,
-         onCancelCut: @escaping () -> Void,
+         onCancelCut: @escaping (String) -> Void,
          onOpenQuickPanel: @escaping () -> Void,
          onOpenSettings: @escaping () -> Void,
          onQuit: @escaping () -> Void,
@@ -359,7 +359,7 @@ private final class StatusPopoverPanel: NSPanel {
         let isBusy = !jobs.isEmpty
         let undo = UndoCenter.shared.current
         let undoTitle = undo?.title
-        let cutCount = ActionServer.shared.cutPaths.count
+        let cut = ActionServer.shared.cutSummary
         let config = ConfigStore.load()
         let contentW = cardWidth - 22
 
@@ -383,7 +383,9 @@ private final class StatusPopoverPanel: NSPanel {
         addRow(undoRow, width: contentW)
 
         // 3. 已剪切项 + 取消剪切
-        let cutRow = StatusCutRow(count: cutCount, dark: dark, onCancel: onCancelCut)
+        let cutRow = StatusCutRow(count: cut?.count ?? 0, dark: dark) { [onCancelCut] in
+            if let id = cut?.id { onCancelCut(id) }
+        }
         cutRow.translatesAutoresizingMaskIntoConstraints = false
         cutRow.widthAnchor.constraint(equalToConstant: contentW).isActive = true
         stack.addArrangedSubview(cutRow)

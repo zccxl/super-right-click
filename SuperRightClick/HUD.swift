@@ -508,13 +508,18 @@ final class HUD {
             return
         }
         // 连续进度更新时原位平滑刷新进度条，不闪跳、不重置悬停态
-        if isVisible, currentNotice?.kind == .working, notice.kind == .working {
+        if isVisible, currentNotice?.kind == .working, notice.kind == .working,
+           currentNotice?.jobID == notice.jobID {
             updateWorkingInPlace(notice)
             return
         }
         if notice.kind == .working, let id = notice.jobID,
            let index = waiting.firstIndex(where: { $0.jobID == id }) {
             waiting[index] = notice
+            return
+        }
+        if isVisible, currentNotice?.kind == .working, notice.kind == .working {
+            waiting.append(notice)
             return
         }
         let wait = holdUntil.timeIntervalSinceNow

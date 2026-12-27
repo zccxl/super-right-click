@@ -12,15 +12,16 @@ trap 'rm -rf "$test_dir"' EXIT
 
 swiftc -parse-as-library -swift-version 5 -D CORE_TESTS -o "$test_dir/test_core" \
   Shared/L10n.swift Shared/ActionInfo.swift Shared/AppConfig.swift Shared/AppLog.swift \
-  Shared/BatchRenamePlan.swift Shared/FileIdentity.swift Shared/ConfigStore.swift \
+  Shared/BatchRenamePlan.swift Shared/BridgeNotifications.swift Shared/FileIdentity.swift Shared/ConfigStore.swift \
   Shared/AccessibilityPermission.swift Shared/MediaFileClassifier.swift \
   Shared/MenuCatalog.swift Shared/MenuIconFactory.swift Shared/TemplateContent.swift \
   FinderExtension/MenuActionStore.swift \
-  SuperRightClick/CoreContracts.swift SuperRightClick/Archive.swift SuperRightClick/UpdateRelease.swift \
-  SuperRightClick/FileOps.swift SuperRightClick/FinderBridge.swift \
+  SuperRightClick/CoreContracts.swift SuperRightClick/ActionState.swift SuperRightClick/Archive.swift SuperRightClick/UpdateRelease.swift \
+  SuperRightClick/FileOps.swift SuperRightClick/FinderBridge.swift SuperRightClick/FinderContextReader.swift \
   SuperRightClick/Problem.swift SuperRightClick/Shell.swift \
   SuperRightClick/UndoCenter.swift SuperRightClick/MediaOps.swift \
-  scripts/test_core.swift
+  scripts/test_core.swift scripts/test_safety.swift scripts/test_action_state.swift \
+  scripts/test_media_fixes.swift scripts/test_panel_fixes.swift
 cp -R Shared/en.lproj "$test_dir/"
 "$test_dir/test_core" -AppleLanguages '(zh-Hans)' "$@"
 "$test_dir/test_core" -AppleLanguages '(en)' --test-english

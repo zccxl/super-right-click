@@ -28,6 +28,10 @@ struct PDFMergeResult {
     var undoID: String?
 }
 
+extension PDFItemInfo {
+    var isMergeable: Bool { !isChecking && !isLocked && pageCount > 0 }
+}
+
 /// 图片转换/压缩与多 PDF 合并。纯 ImageIO + PDFKit，零第三方库。
 /// 图片逐张在 autoreleasepool 内解码、写出，绝不把所有图片同时读进内存。
 enum MediaOps {
@@ -127,18 +131,21 @@ enum MediaOps {
             CGImageSourceGetCount(source) > 0 else {
             throw Problem(reason: L10n.text("「%@」打不开，可能不是支持的图片格式", url.lastPathComponent))
         }
-        let sourceProperties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any] ?? [:]
+        if let reason = MediaFileClassifier.singleImageSkipReason(source) {
+            return .skipped(reason)
+        }
+        let index = CGImageSourceGetPrimaryImageIndex(source)
+        let sourceProperties = CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [CFString: Any] ?? [:]
         let split = FileOps.splitName(url)
         let folder = url.deletingLastPathComponent()
         let originalSize = fileSize(url)
         let quality = min(max(request.quality, 0.30), 1.0)
 
         guard let image = CGImageSourceCreateImageAtIndex(
-            source, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary) else {
+            source, index, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary) else {
             throw Problem(reason: L10n.text("「%@」解码失败", url.lastPathComponent))
         }
-        let plan = formatPlan(for: url, preset: request.preset, properties: sourceProperties,
-                              imageHasAlpha: hasAlpha(image))
+        let plan = formatPlan(for: url, preset: request.preset, imageHasAlpha: hasAlpha(image))
         let orientation = orientation(from: sourceProperties)
 
         if !plan.isCompression {
@@ -158,8 +165,7 @@ enum MediaOps {
     }
 
     private static func formatPlan(for url: URL, preset: ImageProcessPreset,
-                                   properties: [CFString: Any]?,
-                                   imageHasAlpha: Bool? = nil) -> FormatPlan {
+                                   imageHasAlpha: Bool) -> FormatPlan {
         switch preset {
         case .jpg:
             return FormatPlan(primary: .jpeg, alternative: nil, isCompression: false)
@@ -169,19 +175,18 @@ enum MediaOps {
             return FormatPlan(primary: .heic, alternative: nil, isCompression: false)
         case .compressStandard, .compressSmall:
             let sourceExt = url.pathExtension.lowercased()
-            let alpha = imageHasAlpha ?? hasAlpha(properties: properties, sourceExt: sourceExt)
             let primary: ImageFormat
             if ["jpg", "jpeg"].contains(sourceExt) {
                 primary = .jpeg
             } else if ["heic", "heif", "avif"].contains(sourceExt) {
                 primary = .heic
-            } else if alpha {
+            } else if imageHasAlpha {
                 primary = .heic
             } else {
                 primary = .jpeg
             }
             let alternative: ImageFormat?
-            if alpha {
+            if imageHasAlpha {
                 alternative = nil
             } else if primary == .jpeg {
                 alternative = .heic
@@ -322,12 +327,6 @@ enum MediaOps {
         }
     }
 
-    private static func hasAlpha(properties: [CFString: Any]?, sourceExt: String) -> Bool {
-        if let value = properties?[kCGImagePropertyHasAlpha] as? Bool { return value }
-        if let value = properties?[kCGImagePropertyHasAlpha] as? NSNumber { return value.boolValue }
-        return ["png", "gif", "webp", "tiff", "tif"].contains(sourceExt)
-    }
-
     /// PNG 透明通道转 JPG 时铺白底，避免透明区域变黑。
     private static func flattenedOnWhite(_ image: CGImage) -> CGImage {
         let colorSpace: CGColorSpace
@@ -371,14 +370,31 @@ enum MediaOps {
         }
     }
 
-    /// 同一张图的所有预设共用源信息和缩略图。大批量时只保留少量最近的缩略图。
-    private struct Sample {
-        let thumbnail: CGImage?
-        let dimensions: (width: Int, height: Int)?
+    private struct ImageHeader {
+        let type: String
+        let pixels: Double
         let alpha: Bool
+        let skipReason: String?
     }
 
-    private static var samples: [String: Sample] = [:]
+    private struct EstimateInput {
+        let url: URL
+        let key: String
+        let original: Int64
+        let header: ImageHeader
+    }
+
+    private static var headers: [String: ImageHeader] = [:]
+    private static var samples: [String: CGImage] = [:]
+    static let imageSampleLimit = 10
+
+#if CORE_TESTS
+    static var cachedThumbnailCount: Int {
+        cacheLock.lock()
+        defer { cacheLock.unlock() }
+        return samples.count
+    }
+#endif
 
     /// 质量滑块使用的缩略图只保留到面板关闭，重新打开时仍可复用体积估算值。
     static func releaseThumbnails() {
@@ -387,9 +403,67 @@ enum MediaOps {
         cacheLock.unlock()
     }
 
-    private static func sample(_ url: URL, key: String) -> Sample {
+    /// 逐项读取文件头，不为整批图片解码像素。即使没被抽样，多帧图片也会在预览中标出。
+    private static func estimateInput(_ url: URL) -> EstimateInput {
+        var version = try? FileIdentity.version(of: url)
+        if version?.identity.type == S_IFLNK {
+            version = try? FileIdentity.version(of: url.resolvingSymlinksInPath())
+        }
+        let key = cacheKey(url: url, version: version)
+        let original = version?.identity.size ?? 0
         cacheLock.lock()
-        let cached = samples[key]
+        let cached = headers[key]
+        cacheLock.unlock()
+        if let cached { return EstimateInput(url: url, key: key, original: original, header: cached) }
+
+        let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary)
+        let reason = source.flatMap(MediaFileClassifier.singleImageSkipReason)
+        let properties = source.flatMap { source -> [CFString: Any]? in
+            guard CGImageSourceGetCount(source) > 0 else { return nil }
+            let index = CGImageSourceGetPrimaryImageIndex(source)
+            return CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [CFString: Any]
+        }
+        let pixels = pixelSize(from: properties).map { Double($0.width) * Double($0.height) } ?? 0
+        let header = ImageHeader(type: source.flatMap { CGImageSourceGetType($0) as String? } ?? url.pathExtension,
+                                 pixels: pixels, alpha: properties?[kCGImagePropertyHasAlpha] as? Bool ?? false,
+                                 skipReason: reason)
+        if pixels > 0, version != nil, !Task.isCancelled {
+            cacheLock.lock()
+            if headers.count >= 2048, let victim = headers.keys.first { headers.removeValue(forKey: victim) }
+            headers[key] = header
+            cacheLock.unlock()
+        }
+        return EstimateInput(url: url, key: key, original: original, header: header)
+    }
+
+    /// 按格式和透明通道分组，再按文件大小分层，每层用中位项的编码比例估算。
+    /// 返回原数组下标，文件名、原始字节数和结果的顺序始终按选区计算。
+    private static func representativeIndices(_ inputs: [EstimateInput]) -> [Int] {
+        var indices = Array(inputs.indices)
+        guard inputs.count > imageSampleLimit else { return indices }
+        let eligible = inputs.indices.filter { inputs[$0].header.skipReason == nil && inputs[$0].header.pixels > 0 }
+        let groups = Dictionary(grouping: eligible) { index in
+            let header = inputs[index].header
+            return header.type + (header.alpha ? "-alpha" : "")
+        }
+        let remaining = max(0, imageSampleLimit - groups.count)
+        for group in groups.values {
+            if Task.isCancelled { break }
+            let sorted = group.sorted { inputs[$0].original < inputs[$1].original }
+            let count = min(group.count, 1 + group.count * remaining / eligible.count)
+            for part in 0..<count {
+                let start = part * sorted.count / count
+                let end = (part + 1) * sorted.count / count
+                let representative = sorted[(start + end) / 2]
+                for index in sorted[start..<end] { indices[index] = representative }
+            }
+        }
+        return indices
+    }
+
+    private static func sample(_ input: EstimateInput) -> CGImage? {
+        cacheLock.lock()
+        let cached = samples[input.key]
         cacheLock.unlock()
         if let cached { return cached }
         let options: [CFString: Any] = [
@@ -398,76 +472,83 @@ enum MediaOps {
             kCGImageSourceThumbnailMaxPixelSize: 256,
             kCGImageSourceShouldCacheImmediately: true
         ]
-        let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary)
-        let properties = source.flatMap { CGImageSourceCopyPropertiesAtIndex($0, 0, nil) as? [CFString: Any] }
-        let thumb = source.flatMap { CGImageSourceCreateThumbnailAtIndex($0, 0, options as CFDictionary) }
-        let value = Sample(thumbnail: thumb, dimensions: pixelSize(from: properties),
-                           alpha: thumb.map(hasAlpha) ?? hasAlpha(properties: properties, sourceExt: url.pathExtension.lowercased()))
-        if thumb != nil {
-            cacheLock.lock()
-            defer { cacheLock.unlock() }
-            guard !Task.isCancelled else { return value }
-            if samples.count >= 24, let victim = samples.keys.first { samples.removeValue(forKey: victim) }
-            samples[key] = value
-        }
-        return value
+        guard !Task.isCancelled,
+              let source = CGImageSourceCreateWithURL(input.url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
+              let thumb = CGImageSourceCreateThumbnailAtIndex(
+                source, CGImageSourceGetPrimaryImageIndex(source), options as CFDictionary) else { return nil }
+        cacheLock.lock()
+        defer { cacheLock.unlock() }
+        guard !Task.isCancelled else { return nil }
+        if samples.count >= 24, let victim = samples.keys.first { samples.removeValue(forKey: victim) }
+        samples[input.key] = thumb
+        return thumb
     }
 
     static func estimates(_ urls: [URL], presets: [ImageProcessPreset],
                           quality: Double) -> [ImageProcessPreset: [ImageEstimate]] {
-        guard !presets.isEmpty else { return [:] }
+        guard !presets.isEmpty, !Task.isCancelled else { return [:] }
+        var inputs: [EstimateInput] = []
+        for url in urls {
+            if Task.isCancelled { return [:] }
+            if MediaFileClassifier.isImage(url) {
+                inputs.append(autoreleasepool { estimateInput(url) })
+            }
+        }
+        let representatives = representativeIndices(inputs)
         var results: [ImageProcessPreset: [ImageEstimate]] = [:]
         var reserved: [ImageProcessPreset: [String: Set<String>]] = [:]
         var caseSensitivity: [String: Bool] = [:]
         let quality = min(max(quality, 0.30), 1.0)
-        for url in urls where MediaFileClassifier.isImage(url) {
-            if Task.isCancelled { break }
+        for (index, input) in inputs.enumerated() {
+            if Task.isCancelled { return [:] }
             autoreleasepool {
-                var identity = FileIdentity.capture(url)
-                if identity?.type == S_IFLNK {
-                    identity = FileIdentity.capture(url.resolvingSymlinksInPath())
+                let url = input.url
+                if let reason = input.header.skipReason {
+                    let name = L10n.text("「%@」：%@", url.lastPathComponent, reason)
+                    let retained = ImageEstimate(sourceURL: url, outputName: name,
+                                                 originalBytes: input.original, estimatedBytes: input.original)
+                    for preset in presets { results[preset, default: []].append(retained) }
+                    return
                 }
-                let original = identity?.size ?? 0
-                let key = cacheKey(url: url, identity: identity)
-                let sizeKey = "\(key)|\(quality)"
-                // 命中体积缓存时不再读图。首次估算时，同格式、同质量的预设只编码一次。
-                var loaded: Sample?
-                func loadSample() -> Sample {
-                    if let loaded { return loaded }
-                    let fresh = sample(url, key: key)
-                    loaded = fresh
-                    return fresh
-                }
+                let reference = inputs[representatives[index]]
+                let sizeKey = "\(reference.key)|\(quality)"
                 let cached = cachedEstimate(sizeKey)
-                var sizes = cached ?? EncodedSizes(alpha: loadSample().alpha)
+                var sizes = cached ?? EncodedSizes()
                 let folder = url.deletingLastPathComponent()
                 let path = folder.path
                 let sensitive = caseSensitivity[path] ?? BatchRenamePlan.isCaseSensitiveVolume(folder)
                 caseSensitivity[path] = sensitive
-                let split = FileOps.splitName(url)
+                let base = String(url.lastPathComponent.dropLast(url.pathExtension.count + 1))
                 for preset in presets {
                     if Task.isCancelled { return }
                     let q = preset.supportsQuality ? quality : 1
-                    let plan = formatPlan(for: url, preset: preset, properties: nil, imageHasAlpha: sizes.alpha)
-                    if sizes.bytes[plan.primary] == nil {
-                        sizes.bytes[plan.primary] = sampleEstimate(loadSample(), plan: plan, quality: q)
+                    let plan = formatPlan(for: url, preset: preset, imageHasAlpha: input.header.alpha)
+                    if sizes.bytes[plan.primary] == nil, reference.header.pixels > 0,
+                       let thumbnail = sample(reference), !Task.isCancelled {
+                        sizes.bytes[plan.primary] = sampleEstimate(thumbnail, pixels: reference.header.pixels,
+                                                                   plan: plan, quality: q)
                     }
                     // 文件名随目录内容变化，每次重新检查，各预设各自保留批内已占用的名字。
-                    let name = FileOps.nextFreeName(split.base, plan.primary.ext, in: folder, caseSensitive: sensitive,
+                    let name = FileOps.nextFreeName(base, plan.primary.ext, in: folder, caseSensitive: sensitive,
                                                     reserved: reserved[preset]?[path] ?? [])
                     reserved[preset, default: [:]][path, default: []]
                         .insert(BatchRenamePlan.normalizedKey(name, caseSensitive: sensitive))
+                    var sampled = sizes.bytes[plan.primary]
+                    if let measured = sampled, representatives[index] != index, reference.original > 0 {
+                        let ratio = Double(input.original) / Double(reference.original)
+                        sampled = Int64(exactly: (Double(measured) * ratio).rounded())
+                    }
                     let bytes = estimateBytes(for: url, preset: preset, quality: q, plan: plan,
-                                              sampled: sizes.bytes[plan.primary], originalBytes: original)
+                                              sampled: sampled, originalBytes: input.original)
                     results[preset, default: []].append(ImageEstimate(sourceURL: url, outputName: name,
-                                                                      originalBytes: original, estimatedBytes: bytes))
+                                                                      originalBytes: input.original, estimatedBytes: bytes))
                 }
                 if sizes.bytes.count > (cached?.bytes.count ?? 0) {
                     storeEstimate(sizeKey, sizes)
                 }
             }
         }
-        return results
+        return Task.isCancelled ? [:] : results
     }
 
     private static func estimateBytes(for url: URL, preset: ImageProcessPreset, quality: Double,
@@ -481,8 +562,8 @@ enum MediaOps {
         return max(1, estimate)
     }
 
-    private static func sampleEstimate(_ sample: Sample, plan: FormatPlan, quality: Double) -> Int64? {
-        guard let thumbnail = sample.thumbnail else { return nil }
+    private static func sampleEstimate(_ thumbnail: CGImage, pixels: Double,
+                                       plan: FormatPlan, quality: Double) -> Int64? {
         let prepared = prepareImage(thumbnail, format: plan.primary)
         let destinationProperties = destinationProperties(orientation: nil, quality: quality,
                                                           format: plan.primary)
@@ -493,12 +574,10 @@ enum MediaOps {
         guard CGImageDestinationFinalize(destination) else { return nil }
         let thumbnailBytes = Int64(data.length)
         guard thumbnailBytes > 0 else { return nil }
-        let full = sample.dimensions
-        let fullPixels = Double((full?.width ?? thumbnail.width) * (full?.height ?? thumbnail.height))
         let thumbnailPixels = Double(max(1, thumbnail.width * thumbnail.height))
-        let ratio = max(1.0, fullPixels / thumbnailPixels)
+        let ratio = max(1.0, pixels / thumbnailPixels)
         let factor = plan.primary == .png ? 1.0 : 0.82
-        return Int64(Double(thumbnailBytes) * ratio * factor)
+        return Int64(exactly: (Double(thumbnailBytes) * ratio * factor).rounded(.down))
     }
 
     private static func heuristicEstimate(url: URL, preset: ImageProcessPreset, quality: Double,
@@ -520,11 +599,10 @@ enum MediaOps {
         case .compressSmall:
             value = base * 0.55
         }
-        return Int64(value.rounded())
+        return Int64(exactly: value.rounded()) ?? originalBytes
     }
 
     private struct EncodedSizes {
-        let alpha: Bool
         var bytes: [ImageFormat: Int64] = [:]
     }
 
@@ -532,11 +610,11 @@ enum MediaOps {
     private static var estimateCache: [String: EncodedSizes] = [:]
     private static let cacheLimit = 512
 
-    private static func cacheKey(url: URL, identity: FileIdentity?) -> String {
-        let stamp = identity.map {
-            "\($0.volume):\($0.inode):\($0.birthSec):\($0.birthNsec):\($0.size):\($0.mtimeSec):\($0.mtimeNsec)"
-        } ?? "missing"
-        return "\(url.path)|\(stamp)"
+    private static func cacheKey(url: URL, version: FileIdentity.Version?) -> String {
+        guard let version else { return "\(url.path)|missing" }
+        let file = version.identity
+        return "\(url.path)|\(file.volume):\(file.inode):\(file.birthSec):\(file.birthNsec):\(file.size)"
+            + ":\(file.mtimeSec):\(file.mtimeNsec):\(version.changed.tv_sec):\(version.changed.tv_nsec)"
     }
 
     private static func cachedEstimate(_ key: String) -> EncodedSizes? {
@@ -562,22 +640,22 @@ enum MediaOps {
 
     /// 异步读取每份 PDF 的页数、体积与加密状态；回调在主线程。
     static func inspectPDFs(_ urls: [URL], completion: @escaping ([PDFItemInfo]) -> Void) {
-        let pdfs = MediaFileClassifier.pdfs(in: urls)
         DispatchQueue.global(qos: .userInitiated).async {
-            let infos = pdfs.map { url -> PDFItemInfo in
-                autoreleasepool {
-                    let size = fileSize(url)
-                    guard let document = PDFDocument(url: url) else {
-                        return PDFItemInfo(url: url, pageCount: 0, fileSize: size, isLocked: false)
-                    }
-                    let locked = document.isLocked
-                        || (document.isEncrypted && !document.unlock(withPassword: ""))
-                    return PDFItemInfo(url: url, pageCount: document.pageCount,
-                                       fileSize: size, isLocked: locked)
-                }
+            let infos = MediaFileClassifier.pdfs(in: urls).map { url in
+                autoreleasepool { inspectPDF(url).info }
             }
             DispatchQueue.main.async { completion(infos) }
         }
+    }
+
+    private static func inspectPDF(_ url: URL) -> (info: PDFItemInfo, document: PDFDocument?) {
+        let document = PDFDocument(url: url)
+        let locked = document.map {
+            $0.isLocked || ($0.isEncrypted && !$0.unlock(withPassword: ""))
+        } ?? false
+        let pageCount = locked ? 0 : (document?.pageCount ?? 0)
+        let info = PDFItemInfo(url: url, pageCount: pageCount, fileSize: fileSize(url), isLocked: locked)
+        return (info, document)
     }
 
     /// 严格按传入顺序合并 PDF。遇到加密/损坏/只读立即中止；成功后写入 UndoCenter 并选中产物。
@@ -657,14 +735,15 @@ enum MediaOps {
         guard FileOps.Item(url, followLinks: false) != .missing else {
             return .failure(Problem(reason: L10n.text("「%@」已经不在了", url.lastPathComponent), isGone: true))
         }
-        guard let document = PDFDocument(url: url) else {
+        let (info, document) = inspectPDF(url)
+        guard let document else {
             return .failure(Problem(reason: L10n.text("「%@」打不开，可能已经损坏", url.lastPathComponent)))
         }
-        if document.isLocked || (document.isEncrypted && !document.unlock(withPassword: "")) {
+        if info.isLocked {
             return .failure(Problem(
                 reason: L10n.text("「%@」有密码保护，没能合并。先在「预览」里解锁另存后再合并", url.lastPathComponent)))
         }
-        guard document.pageCount > 0 else {
+        guard info.isMergeable else {
             return .failure(Problem(reason: L10n.text("「%@」里没有可合并的页面", url.lastPathComponent)))
         }
         return .success(document)

@@ -73,7 +73,7 @@ final class UpdateController: NSObject {
     }
 
     @objc private func checkNow(_ notification: Notification) {
-        if let available, request == nil {
+        if let available, request == nil, notification.userInfo?["refresh"] as? Bool != true {
             present(available)
             return
         }
@@ -161,6 +161,7 @@ final class UpdateController: NSObject {
         alert.addButton(withTitle: L10n.text("前往下载"))
         alert.addButton(withTitle: L10n.text("稍后提醒")).keyEquivalent = "\u{1b}"
         alert.addButton(withTitle: L10n.text("跳过此版本"))
+        alert.addButton(withTitle: L10n.text("重新检查"))
         let previous = NSWorkspace.shared.frontmostApplication
         NSApp.activate(ignoringOtherApps: true)
         switch alert.runModal() {
@@ -174,6 +175,9 @@ final class UpdateController: NSObject {
             return
         case .alertThirdButtonReturn:
             defaults.set(release.version, forKey: skippedKey)
+        case NSApplication.ModalResponse(rawValue: NSApplication.ModalResponse.alertFirstButtonReturn.rawValue + 3):
+            checkNow(Notification(name: .srcCheckForUpdates, userInfo: ["refresh": true]))
+            return
         default:
             defaults.removeObject(forKey: skippedKey)
             defaults.set(Date(), forKey: lastAttemptKey)

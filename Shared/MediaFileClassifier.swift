@@ -1,14 +1,44 @@
 import Foundation
+import ImageIO
+import UniformTypeIdentifiers
 
 /// 文件类型识别与多格式路径排版（主程序、扩展与设置界面共用）
 enum MediaFileClassifier {
     /// ImageIO 支持读入的常见图片扩展名（WebP 仅读入不写出）
     static let readableImageExtensions: Set<String> = [
-        "heic", "heif", "jpg", "jpeg", "png", "webp", "tiff", "tif", "bmp", "gif", "avif",
+        "heic", "heif", "heics", "jpg", "jpeg", "png", "apng", "webp", "tiff", "tif", "bmp", "gif", "avif",
     ]
 
     static func isImage(_ url: URL) -> Bool {
         readableImageExtensions.contains(url.pathExtension.lowercased())
+    }
+
+    /// 只在后台预览和实际导出时检查内容，菜单分类仍只看扩展名。
+    static func singleImageSkipReason(_ source: CGImageSource) -> String? {
+        let count = CGImageSourceGetCount(source)
+        guard count > 1 else { return nil }
+        let type = CGImageSourceGetType(source) as String?
+        switch type {
+        case UTType.tiff.identifier:
+            return L10n.text("多页 TIFF（%@ 页），已跳过以保留所有页面", count)
+        case UTType.jpeg.identifier:
+            // 普通照片可以带有增益图等附属图像。
+            return nil
+        case UTType.heic.identifier, UTType.heif.identifier:
+            // 静态 HEIF 集合也可能包含多张图，序列才有播放时间信息。
+            let properties = CGImageSourceCopyProperties(source, nil) as? [CFString: Any]
+            let sequence = properties?[kCGImagePropertyHEICSDictionary] as? [CFString: Any]
+            if sequence?[kCGImagePropertyHEICSFrameInfoArray] == nil,
+               sequence?[kCGImagePropertyHEICSLoopCount] == nil {
+                let frame = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
+                let timing = frame?[kCGImagePropertyHEICSDictionary] as? [CFString: Any]
+                if timing?[kCGImagePropertyHEICSDelayTime] == nil,
+                   timing?[kCGImagePropertyHEICSUnclampedDelayTime] == nil { return nil }
+            }
+        default:
+            break
+        }
+        return L10n.text("多帧图片（%@ 帧），已跳过以保留所有帧", count)
     }
 
     static func isPDF(_ url: URL) -> Bool {

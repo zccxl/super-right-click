@@ -38,6 +38,7 @@ struct BatchRenameRules: Codable, Equatable {
 enum BatchRenameConflict: Equatable {
     case invalidCharacters(String)
     case emptyName
+    case overlappingSelection
     case duplicateTarget(String)
     case occupiedByUnselected(String)
 
@@ -47,6 +48,8 @@ enum BatchRenameConflict: Equatable {
             return L10n.text("文件名不能包含 / 或 :")
         case .emptyName:
             return L10n.text("改完后文件名不能为空")
+        case .overlappingSelection:
+            return L10n.text("选区同时包含文件夹和其中的项目，请分开改名")
         case .duplicateTarget(let name):
             return L10n.text("与另一项的新名字「%@」重复，请调整规则或开启编号", name)
         case .occupiedByUnselected(let name):
@@ -267,6 +270,7 @@ struct BatchRenamePlan: Equatable {
         fileprivate var entries: [Entry] = []
         fileprivate var caseSensitivity: [String: Bool] = [:]
         fileprivate var selectedNames: [String: Set<String>] = [:]
+        fileprivate var hasOverlap = false
 
         init(urls: [URL]) {
             var seen = Set<String>()
@@ -280,17 +284,53 @@ struct BatchRenamePlan: Equatable {
                 selectedNames[parent, default: []].insert(key)
                 entries.append(Entry(url: url, parent: parent, split: splitFileName(for: url)))
             }
+            if selectedNames.count > 1 {
+                hasOverlap = BatchRenamePlan.hasOverlappingSelection(urls)
+            }
+        }
+    }
+
+    /// 只沿各个父目录向上走一次。单目录大选区无需逐项解析符号链接。
+    static func hasOverlappingSelection(_ urls: [URL]) -> Bool {
+        guard urls.count > 1 else { return false }
+        let parents = Set(urls.lazy.map { $0.deletingLastPathComponent().path })
+        guard parents.count > 1 else { return false }
+        var ancestors = Set<String>()
+        for parent in parents {
+            let folder = URL(fileURLWithPath: parent, isDirectory: true).standardizedFileURL
+            for path in [folder.path, folder.resolvingSymlinksInPath().path] {
+                var current = path
+                while !current.isEmpty && ancestors.insert(current).inserted {
+                    current = (current as NSString).deletingLastPathComponent
+                }
+            }
+        }
+        if urls.contains(where: { ancestors.contains($0.standardizedFileURL.path) }) { return true }
+        // 对大小写不同或经由其他别名访问的父目录，只比较可能重叠的目录身份。
+        let ancestorNames = Set(ancestors.map { ($0 as NSString).lastPathComponent.lowercased() })
+        let candidates = urls.filter { ancestorNames.contains($0.lastPathComponent.lowercased()) }
+        guard !candidates.isEmpty else { return false }
+        var identities: [dev_t: Set<ino_t>] = [:]
+        for path in ancestors {
+            if let entry = FileIdentity.capture(URL(fileURLWithPath: path, isDirectory: true)) {
+                identities[entry.volume, default: []].insert(entry.inode)
+            }
+        }
+        return candidates.contains { url in
+            guard let current = FileIdentity.capture(url) else { return false }
+            return identities[current.volume]?.contains(current.inode) == true
         }
     }
 
     /// 执行时从当前文件系统重新构建完整方案。
     static func build(urls: [URL], rules: BatchRenameRules,
-                      checkExistingOnDisk: Bool = true) -> BatchRenamePlan {
-        build(sources: Sources(urls: urls), rules: rules, checkExistingOnDisk: checkExistingOnDisk)
+                      checkExistingOnDisk: Bool = true, originalIndices: [String: Int] = [:]) -> BatchRenamePlan {
+        build(sources: Sources(urls: urls), rules: rules, checkExistingOnDisk: checkExistingOnDisk,
+              originalIndices: originalIndices)
     }
 
     static func build(sources: Sources, rules: BatchRenameRules,
-                      checkExistingOnDisk: Bool = true) -> BatchRenamePlan {
+                      checkExistingOnDisk: Bool = true, originalIndices: [String: Int] = [:]) -> BatchRenamePlan {
         let invalidSet = CharacterSet(charactersIn: "/:\u{0}")
         let step = max(1, rules.step)
         let digits = min(max(1, rules.digits), 6)
@@ -321,8 +361,12 @@ struct BatchRenamePlan: Equatable {
                 working = rules.prefix + working + rules.suffix
             }
             if rules.numberEnabled {
-                let value = rules.startNumber + idx * step
-                let numStr = String(format: "%0*d", digits, value)
+                // 重试仅处理失败项，仍沿用首轮选区的零基序号。
+                let index = originalIndices[entry.url.path] ?? idx
+                let (offset, productOverflow) = index.multipliedReportingOverflow(by: step)
+                let (value, sumOverflow) = rules.startNumber.addingReportingOverflow(offset)
+                guard index >= 0, !productOverflow, !sumOverflow else { return BatchRenamePlan(items: []) }
+                let numStr = String(format: "%0*lld", digits, Int64(value))
                 switch rules.numberPosition {
                 case .suffix:
                     working = working.isEmpty ? numStr : working + rules.separator + numStr
@@ -353,7 +397,9 @@ struct BatchRenamePlan: Equatable {
 
             var draft = Draft(newBase: finalBase, newExt: finalExt)
             let fullNew = draft.name
-            if fullNew.rangeOfCharacter(from: invalidSet) != nil {
+            if sources.hasOverlap {
+                draft.conflict = .overlappingSelection
+            } else if fullNew.rangeOfCharacter(from: invalidSet) != nil {
                 draft.conflict = .invalidCharacters(fullNew)
             } else if fullNew.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || fullNew == "." || fullNew == ".." {
                 draft.conflict = .emptyName

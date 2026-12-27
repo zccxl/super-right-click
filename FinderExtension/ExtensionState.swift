@@ -6,7 +6,9 @@ final class ExtensionState {
     static let shared = ExtensionState()
 
     private(set) var config: AppConfig
-    private(set) var cutPaths: [String] = []
+    private(set) var cut: CutSummary?
+    private(set) var canDeleteForever = false
+    private var selectionID: String?
     private(set) var undoTitle: String?
     private(set) var undoID: String?
 
@@ -29,13 +31,28 @@ final class ExtensionState {
         DispatchQueue.main.async { self.refresh() }
     }
 
-    /// 取最新的配置和剪切状态；取不到就保留现有的
-    func refresh() {
+    /// 同步失败可沿用配置。剪切和撤销只展示本次核实过的状态。
+    func refresh(selection: [URL] = [], folder: URL? = nil, id: String? = nil) {
         defer { checkFoldersInBackground() }
-        guard let response = request(ChannelRequest(op: .sync), timeoutMs: 40) else { return }
+        let large = selection.count > 64
+        if large, let id {
+            delivery.async {
+                let prepare = ChannelRequest(op: .prepareSelection, paths: selection.map(\.path),
+                                             selectionID: id, folder: folder?.path)
+                _ = self.request(prepare, timeoutMs: 3000)
+            }
+        }
+        let sync = ChannelRequest(op: .sync, paths: large ? nil : selection.map(\.path),
+                                  selectionID: large ? nil : id, folder: folder?.path)
+        cut = nil
+        undoID = nil
+        undoTitle = nil
+        canDeleteForever = false
+        guard let response = request(sync, timeoutMs: 40) else { return }
         undoID = response.undoID
         undoTitle = undoID == nil ? nil : response.undoTitle
-        cutPaths = response.cut ?? []
+        cut = response.cutSummary
+        canDeleteForever = response.canDeleteForever ?? (large && !selection.contains(where: \.hasDirectoryPath))
         guard let latest = response.config, latest != config else { return }
         config = latest
         UserDefaults.standard.set(try? JSONEncoder().encode(latest), forKey: Self.lastConfigKey)
@@ -60,12 +77,15 @@ final class ExtensionState {
     /// 菜单项只能带回一个数字，动作存在这里，点了再凭数字取
     private var actions = MenuActionStore()
 
-    func beginMenu() {
+    func beginMenu(selectionID: String?) {
+        self.selectionID = selectionID
         actions.beginMenu()
     }
 
     func registerAction(_ info: ActionInfo) -> Int {
-        actions.register(info)
+        var action = info
+        action.selectionID = selectionID
+        return actions.register(action)
     }
 
     func runAction(tag: Int) {
@@ -77,7 +97,8 @@ final class ExtensionState {
         // 大批量选区的路径转换和消息传送都在同一后台队列，按点击顺序执行。
         delivery.async {
             let request = ChannelRequest(op: .action, id: UUID().uuidString, kind: action.kind,
-                                         payload: action.payload, paths: action.urls.map(\.path))
+                                         payload: action.payload, paths: action.urls.map(\.path),
+                                         selectionID: action.selectionID)
             self.deliver(request)
         }
     }
