@@ -40,10 +40,26 @@ enum QuickKey: String, CaseIterable {
 
 /// 快捷面板异步读取到的访达上下文快照
 struct QuickPanelContext {
+    enum SelectionKind {
+        case images, pdfs, zips, other
+
+        init(_ urls: [URL]) {
+            if urls.isEmpty { self = .other }
+            else if urls.allSatisfy(MediaFileClassifier.isImage) { self = .images }
+            else if urls.allSatisfy(MediaFileClassifier.isPDF) { self = .pdfs }
+            else if urls.allSatisfy(MediaFileClassifier.isZip) { self = .zips }
+            else { self = .other }
+        }
+    }
+
     var generation: UInt64
     var isLoading: Bool
     var timedOut: Bool
-    var selection: [URL]
+    // 标题、推荐键和各键的可用状态共用一次分类，混选时不生成临时文件数组。
+    var selection: [URL] {
+        didSet { selectionKind = SelectionKind(selection) }
+    }
+    private(set) var selectionKind: SelectionKind
     var folder: URL?
     var totalBytes: Int64?
     var config: AppConfig
@@ -51,9 +67,21 @@ struct QuickPanelContext {
     var undoTitle: String?
     var undoID: String?
 
-    var selectedImages: [URL] { MediaFileClassifier.images(in: selection) }
-    var selectedPDFs: [URL] { MediaFileClassifier.pdfs(in: selection) }
-    var selectedZips: [URL] { MediaFileClassifier.zips(in: selection) }
+    init(generation: UInt64, isLoading: Bool, timedOut: Bool, selection: [URL], folder: URL?,
+         totalBytes: Int64?, config: AppConfig, cutPaths: [String], undoTitle: String?, undoID: String? = nil) {
+        self.generation = generation
+        self.isLoading = isLoading
+        self.timedOut = timedOut
+        self.selection = selection
+        self.selectionKind = SelectionKind(selection)
+        self.folder = folder
+        self.totalBytes = totalBytes
+        self.config = config
+        self.cutPaths = cutPaths
+        self.undoTitle = undoTitle
+        self.undoID = undoID
+    }
+
     var isBlank: Bool { selection.isEmpty }
 
     var workingFolder: URL? {
@@ -65,9 +93,8 @@ struct QuickPanelContext {
     var recommendedKey: QuickKey {
         if timedOut { return .r }
         if isBlank { return .w }
-        if selectedImages.count == selection.count ||
-            (selection.count >= 2 && selectedPDFs.count == selection.count) { return .f }
-        if selectedZips.count == selection.count { return .a }
+        if selectionKind == .images || (selectionKind == .pdfs && selection.count >= 2) { return .f }
+        if selectionKind == .zips { return .a }
         return .q
     }
 

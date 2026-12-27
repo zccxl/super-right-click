@@ -15,6 +15,7 @@ swiftc -parse-as-library -swift-version 5 -D CORE_TESTS -o "$test_dir/test_core"
   Shared/BatchRenamePlan.swift Shared/FileIdentity.swift Shared/ConfigStore.swift \
   Shared/AccessibilityPermission.swift Shared/MediaFileClassifier.swift \
   Shared/MenuCatalog.swift Shared/MenuIconFactory.swift Shared/TemplateContent.swift \
+  FinderExtension/MenuActionStore.swift \
   SuperRightClick/CoreContracts.swift SuperRightClick/Archive.swift SuperRightClick/UpdateRelease.swift \
   SuperRightClick/FileOps.swift SuperRightClick/FinderBridge.swift \
   SuperRightClick/Problem.swift SuperRightClick/Shell.swift \

@@ -18,6 +18,7 @@ final class HotKeyCenter {
     private var activationObserver: NSObjectProtocol?
     private var finderIsActive = false
     private var started = false
+    private var didWarmUpFinder = false
 
     private let stateLock = NSLock()
     private var lastTriggerTime: TimeInterval = 0
@@ -107,8 +108,13 @@ final class HotKeyCenter {
     }
 
     private func registerIfNeeded() {
+        // 每次切换前台应用都会收到通知，只有进入访达时才需要读取快捷键配置。
+        guard finderIsActive else {
+            unregister()
+            return
+        }
         let config = ConfigStore.load()
-        guard finderIsActive, config.quickPanelEnabled else {
+        guard config.quickPanelEnabled else {
             unregister()
             return
         }
@@ -128,6 +134,11 @@ final class HotKeyCenter {
         }
         hotKeyRef = ref
         registeredSpec = spec
+        // 只在首次启用访达快捷键时加载 AppleScript，右键菜单本身无需该运行时。
+        if !didWarmUpFinder {
+            didWarmUpFinder = true
+            FinderContextReader.shared.warmUp()
+        }
     }
 
     private func unregister() {

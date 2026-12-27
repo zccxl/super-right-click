@@ -380,6 +380,13 @@ enum MediaOps {
 
     private static var samples: [String: Sample] = [:]
 
+    /// 质量滑块使用的缩略图只保留到面板关闭，重新打开时仍可复用体积估算值。
+    static func releaseThumbnails() {
+        cacheLock.lock()
+        samples.removeAll()
+        cacheLock.unlock()
+    }
+
     private static func sample(_ url: URL, key: String) -> Sample {
         cacheLock.lock()
         let cached = samples[key]
@@ -398,17 +405,21 @@ enum MediaOps {
                            alpha: thumb.map(hasAlpha) ?? hasAlpha(properties: properties, sourceExt: url.pathExtension.lowercased()))
         if thumb != nil {
             cacheLock.lock()
+            defer { cacheLock.unlock() }
+            guard !Task.isCancelled else { return value }
             if samples.count >= 24, let victim = samples.keys.first { samples.removeValue(forKey: victim) }
             samples[key] = value
-            cacheLock.unlock()
         }
         return value
     }
 
     static func estimates(_ urls: [URL], presets: [ImageProcessPreset],
                           quality: Double) -> [ImageProcessPreset: [ImageEstimate]] {
+        guard !presets.isEmpty else { return [:] }
         var results: [ImageProcessPreset: [ImageEstimate]] = [:]
         var reserved: [ImageProcessPreset: [String: Set<String>]] = [:]
+        var caseSensitivity: [String: Bool] = [:]
+        let quality = min(max(quality, 0.30), 1.0)
         for url in urls where MediaFileClassifier.isImage(url) {
             if Task.isCancelled { break }
             autoreleasepool {
@@ -418,22 +429,41 @@ enum MediaOps {
                 }
                 let original = identity?.size ?? 0
                 let key = cacheKey(url: url, identity: identity)
-                let sample = sample(url, key: key)
+                let sizeKey = "\(key)|\(quality)"
+                // 命中体积缓存时不再读图。首次估算时，同格式、同质量的预设只编码一次。
+                var loaded: Sample?
+                func loadSample() -> Sample {
+                    if let loaded { return loaded }
+                    let fresh = sample(url, key: key)
+                    loaded = fresh
+                    return fresh
+                }
+                let cached = cachedEstimate(sizeKey)
+                var sizes = cached ?? EncodedSizes(alpha: loadSample().alpha)
                 let folder = url.deletingLastPathComponent()
+                let path = folder.path
+                let sensitive = caseSensitivity[path] ?? BatchRenamePlan.isCaseSensitiveVolume(folder)
+                caseSensitivity[path] = sensitive
                 let split = FileOps.splitName(url)
                 for preset in presets {
                     if Task.isCancelled { return }
-                    let q = preset.supportsQuality ? min(max(quality, 0.30), 1.0) : 1
-                    let plan = formatPlan(for: url, preset: preset, properties: nil, imageHasAlpha: sample.alpha)
-                    let name = FileOps.nextFreeName(split.base, plan.primary.ext, in: folder,
-                                                    reserved: reserved[preset]?[folder.path] ?? [])
-                    reserved[preset, default: [:]][folder.path, default: []]
-                        .insert(BatchRenamePlan.normalizedKey(name, in: folder))
+                    let q = preset.supportsQuality ? quality : 1
+                    let plan = formatPlan(for: url, preset: preset, properties: nil, imageHasAlpha: sizes.alpha)
+                    if sizes.bytes[plan.primary] == nil {
+                        sizes.bytes[plan.primary] = sampleEstimate(loadSample(), plan: plan, quality: q)
+                    }
+                    // 文件名随目录内容变化，每次重新检查，各预设各自保留批内已占用的名字。
+                    let name = FileOps.nextFreeName(split.base, plan.primary.ext, in: folder, caseSensitive: sensitive,
+                                                    reserved: reserved[preset]?[path] ?? [])
+                    reserved[preset, default: [:]][path, default: []]
+                        .insert(BatchRenamePlan.normalizedKey(name, caseSensitive: sensitive))
                     let bytes = estimateBytes(for: url, preset: preset, quality: q, plan: plan,
-                                              sample: sample, key: "\(key)|\(preset.rawValue)|\(Int((q * 100).rounded()))",
-                                              originalBytes: original)
+                                              sampled: sizes.bytes[plan.primary], originalBytes: original)
                     results[preset, default: []].append(ImageEstimate(sourceURL: url, outputName: name,
                                                                       originalBytes: original, estimatedBytes: bytes))
+                }
+                if sizes.bytes.count > (cached?.bytes.count ?? 0) {
+                    storeEstimate(sizeKey, sizes)
                 }
             }
         }
@@ -441,23 +471,14 @@ enum MediaOps {
     }
 
     private static func estimateBytes(for url: URL, preset: ImageProcessPreset, quality: Double,
-                                      plan: FormatPlan, sample: Sample, key: String,
+                                      plan: FormatPlan, sampled: Int64?,
                                       originalBytes: Int64) -> Int64 {
-        if let cached = cachedEstimate(key) { return cached }
-        let sampled = sampleEstimate(sample, plan: plan, quality: quality)
-        var estimate = sampled ?? heuristicEstimate(url: url, preset: preset, quality: quality,
-                                                    originalBytes: originalBytes)
+        let estimate = sampled ?? heuristicEstimate(url: url, preset: preset, quality: quality,
+                                                   originalBytes: originalBytes)
         if plan.isCompression {
-            if originalBytes <= 0 {
-                estimate = 0
-            } else {
-                estimate = min(estimate, originalBytes)
-            }
-        } else {
-            estimate = max(1, estimate)
+            return min(estimate, max(0, originalBytes))
         }
-        storeEstimate(key, estimate)
-        return estimate
+        return max(1, estimate)
     }
 
     private static func sampleEstimate(_ sample: Sample, plan: FormatPlan, quality: Double) -> Int64? {
@@ -502,28 +523,39 @@ enum MediaOps {
         return Int64(value.rounded())
     }
 
+    private struct EncodedSizes {
+        let alpha: Bool
+        var bytes: [ImageFormat: Int64] = [:]
+    }
+
     private static let cacheLock = NSLock()
-    private static var estimateCache: [String: Int64] = [:]
+    private static var estimateCache: [String: EncodedSizes] = [:]
     private static let cacheLimit = 512
 
     private static func cacheKey(url: URL, identity: FileIdentity?) -> String {
         let stamp = identity.map {
-            "\($0.volume):\($0.inode):\($0.size):\($0.mtimeSec):\($0.mtimeNsec)"
+            "\($0.volume):\($0.inode):\($0.birthSec):\($0.birthNsec):\($0.size):\($0.mtimeSec):\($0.mtimeNsec)"
         } ?? "missing"
         return "\(url.path)|\(stamp)"
     }
 
-    private static func cachedEstimate(_ key: String) -> Int64? {
+    private static func cachedEstimate(_ key: String) -> EncodedSizes? {
         cacheLock.lock()
         defer { cacheLock.unlock() }
         return estimateCache[key]
     }
 
-    private static func storeEstimate(_ key: String, _ value: Int64) {
+    private static func storeEstimate(_ key: String, _ value: EncodedSizes) {
         cacheLock.lock()
         defer { cacheLock.unlock() }
-        if estimateCache.count >= cacheLimit { estimateCache.removeAll(keepingCapacity: true) }
-        estimateCache[key] = value
+        if estimateCache[key] != nil {
+            estimateCache[key]?.bytes.merge(value.bytes) { _, new in new }
+        } else {
+            if estimateCache.count >= cacheLimit, let victim = estimateCache.keys.first {
+                estimateCache.removeValue(forKey: victim)
+            }
+            estimateCache[key] = value
+        }
     }
 
     // MARK: - PDF 检查 / 合并

@@ -289,11 +289,12 @@ enum FileOps {
 
     /// 只预览下一个可用名字，不真正写入（供图片体积估算使用）
     static func nextFreeName(_ base: String, _ ext: String, in folder: URL,
-                             reserved: Set<String> = []) -> String {
+                             caseSensitive: Bool? = nil, reserved: Set<String> = []) -> String {
+        let sensitive = caseSensitive ?? BatchRenamePlan.isCaseSensitiveVolume(folder)
         for index in 1...9999 {
             let name = (index == 1 ? base : "\(base) \(index)") + (ext.isEmpty ? "" : ".\(ext)")
-            if !reserved.isEmpty, reserved.contains(BatchRenamePlan.normalizedKey(name, in: folder)) { continue }
-            switch Item(folder.appendingPathComponent(name), followLinks: false) {
+            if !reserved.isEmpty, reserved.contains(BatchRenamePlan.normalizedKey(name, caseSensitive: sensitive)) { continue }
+            switch Item(folder.appendingPathComponent(name, isDirectory: false), followLinks: false) {
             case .found: continue
             case .missing, .unknown: return name
             }
@@ -465,9 +466,10 @@ enum FileOps {
     static func executeBatchRename(_ plan: BatchRenamePlan,
                                    selection: [FileSelection]? = nil,
                                    progress: ((Int, Int) -> Void)? = nil) -> RenameExecutionResult {
+        let changes = plan.changedItems
         guard plan.canExecute else {
             var result = RenameExecutionResult(total: plan.changedCount)
-            for item in plan.changedItems {
+            for item in changes {
                 let reason = item.conflict?.message ?? L10n.text("没有需要改名的文件")
                 result.failed.append(RenameFailure(source: item.sourceURL, destination: item.destinationURL,
                                                    problem: Problem(reason: reason)))
@@ -478,9 +480,9 @@ enum FileOps {
         }
         let expected = Dictionary((selection ?? []).map { ($0.path, $0.identity) },
                                   uniquingKeysWith: { first, _ in first })
-        if selection != nil, plan.changedItems.contains(where: { expected[$0.sourceURL.path] == nil }) {
+        if selection != nil, changes.contains(where: { expected[$0.sourceURL.path] == nil }) {
             var result = RenameExecutionResult(total: plan.changedCount)
-            result.failed = plan.changedItems.map {
+            result.failed = changes.map {
                 RenameFailure(source: $0.sourceURL, destination: $0.destinationURL,
                               problem: Problem(reason: L10n.text("选区已变化，请重新选择")))
             }
@@ -488,7 +490,7 @@ enum FileOps {
             progress?(result.completed, result.total)
             return result
         }
-        let requests = plan.changedItems.map {
+        let requests = changes.map {
             RenameRequest(source: $0.sourceURL, destination: $0.destinationURL,
                           expectedIdentity: expected[$0.sourceURL.path])
         }

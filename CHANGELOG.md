@@ -1,5 +1,14 @@
 # 更新记录 · Changelog
 
+## 3.1.2 · 2026-12-27
+
+- 优化访达右键菜单和快捷面板对大批量选区的处理。扩展按菜单回收旧动作，减少保留的文件路径。
+- 图片预估复用相同格式和质量的采样结果，关闭面板时释放缩略图。每次预览仍检查输出文件重名。
+- 批量改名复用源文件信息，输入新规则时取消过期预览，执行前重新检查目标冲突和文件身份。
+- 将启动时的扩展扫描移到后台，首次登记访达快捷键时再预热 AppleScript。
+
+Finder menus and the Quick Panel handle large selections faster. Image previews reuse size estimates and release thumbnails when closed. Batch rename cancels superseded previews and rechecks conflicts before execution. Extension checks now run in the background during startup.
+
 ## 3.1.1 · 2026-12-26
 
 - 从菜单栏或「设置 → 通用 → 软件更新」检查 GitHub 正式版，阅读发布说明并前往对应版本下载页。

@@ -146,8 +146,11 @@ final class ActionServer: AppEngineProtocol {
                                      qos: .userInitiated, attributes: .concurrent)
 
     func start() {
-        PeerCheck.prepare()
-        PeerCheck.retireStaleExtension()
+        // 预热签名要求、扫描旧扩展无需阻塞菜单栏启动。每次连接仍由 isOurExtension 验证。
+        work.async {
+            PeerCheck.prepare()
+            PeerCheck.retireStaleExtension()
+        }
         let port = LocalChannel.startServer(accepts: PeerCheck.isOurExtension) { [weak self] in
             self?.respond(to: $0)
         }

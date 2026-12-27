@@ -1,6 +1,6 @@
 import AppKit
 
-/// 访达选中项与当前目录读取器：预编译 AppleScript、启动预热、后台串行执行，
+/// 访达选中项与当前目录读取器：预编译 AppleScript、后台串行执行，
 /// 带超时保护，绝不阻塞主线程，也不把超时误判成「空白处」。
 final class FinderContextReader {
     static let shared = FinderContextReader()
@@ -59,7 +59,7 @@ final class FinderContextReader {
     private let desktopURL = FileManager.default.homeDirectoryForCurrentUser
         .appendingPathComponent("Desktop", isDirectory: true)
 
-    /// 启动时只编译。用户打开面板后再请求自动化权限并读取选区。
+    /// 首次登记热键时只编译。用户打开面板后再请求自动化权限并读取选区。
     func warmUp() {
         queue.async { [weak self] in
             _ = self?.script

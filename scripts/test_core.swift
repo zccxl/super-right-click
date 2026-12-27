@@ -116,6 +116,7 @@ enum TestCore {
         run("旧撤销入口与访达真实落点", testUndoTokenAndFinderResult)
         run("批量转图的撤销快照与低质量压缩", testImageRegression)
         run("混合选区与停用目录", testPanelSelection)
+        run("访达菜单选区、目标目录和动作回收", testMenuSelection)
         if CommandLine.arguments.contains("--include-system-trash") {
             run("系统废纸篓移回", testSystemTrash)
         }
@@ -333,6 +334,17 @@ enum TestCore {
         try checkEqual(plan.items[2].newName, "交付_第1.2节 接口说明_终版_03.md", "文档改名")
         try checkEqual(plan.changedCount, 3, "3 项变化")
         try check(plan.canExecute, "方案可执行")
+
+        // 复用预览选区时，源顺序固定，目录内新增和移除的占位文件都要即时反映。
+        let sources = BatchRenamePlan.Sources(urls: [img1, img2, img1, doc])
+        try checkEqual(BatchRenamePlan.build(sources: sources, rules: rules), plan)
+        let occupied = plan.items[1].destinationURL
+        try write(occupied, "another file")
+        let blocked = BatchRenamePlan.build(sources: sources, rules: rules)
+        try checkEqual(blocked.items[1].conflict, .occupiedByUnselected(occupied.lastPathComponent))
+        try check(!blocked.canExecute, "预览后出现重名应阻止提交")
+        try FileManager.default.removeItem(at: occupied)
+        try checkEqual(BatchRenamePlan.build(sources: sources, rules: rules), plan)
 
         let split = BatchRenamePlan.splitFileName(for: URL(fileURLWithPath: "/tmp/第1.2节 接口说明.md"))
         try checkEqual(split.base, "第1.2节 接口说明", "splitFileName 主名")
@@ -911,6 +923,32 @@ enum TestCore {
         try check(estimates[0].outputName.hasSuffix(".jpg"), "PNG 压缩估算输出 JPG")
         try check(estimates[1].outputName.hasSuffix(".heic"), "HEIC 压缩估算输出 HEIC")
 
+        // 同格式预设共享采样，但每个预设的输出名和压缩上限独立计算。
+        let presets: [ImageProcessPreset] = [.jpg, .compressStandard, .compressSmall]
+        let preview = MediaOps.estimates([bigPNG], presets: presets, quality: 0.85)
+        let normal = try unwrap(preview[.jpg]?.first, "JPG 预估")
+        for preset in [ImageProcessPreset.compressStandard, .compressSmall] {
+            let compressed = try unwrap(preview[preset]?.first, "压缩预估")
+            try checkEqual(compressed.estimatedBytes, min(normal.estimatedBytes, normal.originalBytes))
+            try checkEqual(compressed.outputName, normal.outputName)
+        }
+        let occupied = dir.appendingPathComponent(normal.outputName)
+        try write(occupied, "new file")
+        MediaOps.releaseThumbnails()
+        let refreshed = MediaOps.estimates([bigPNG], presets: presets, quality: 0.85)
+        try checkEqual(refreshed[.jpg]?.first?.estimatedBytes, normal.estimatedBytes)
+        try check(refreshed[.jpg]?.first?.outputName != normal.outputName, "命中缓存后仍检查重名")
+
+        let replaced = dir.appendingPathComponent("replaced.png")
+        try FileManager.default.copyItem(at: bigPNG, to: replaced)
+        let before = MediaOps.estimates([replaced], presets: [.jpg], quality: 0.85)
+        try FileManager.default.removeItem(at: replaced)
+        try FileManager.default.copyItem(at: tiny, to: replaced)
+        let after = MediaOps.estimates([replaced], presets: [.jpg], quality: 0.85)
+        let current = try unwrap(after[.jpg]?.first, "同名替换后重新估算")
+        try checkEqual(current.originalBytes, fileSize(tiny))
+        try check(current.estimatedBytes != before[.jpg]?.first?.estimatedBytes, "同名替换使缩略图和体积缓存失效")
+
         // 撤销图片处理产物
         UndoCenter.shared.clear()
         let undoSource = dir.appendingPathComponent("undo-src.png")
@@ -1226,8 +1264,61 @@ enum TestCore {
         try checkEqual(ctx.recommendedKey, .q)
         ctx.selection.removeLast()
         try checkEqual(ctx.recommendedKey, .f)
+        ctx.selection = [folder.appendingPathComponent("first.PDF")]
+        try checkEqual(ctx.selectionKind, .pdfs)
+        try checkEqual(ctx.recommendedKey, .q)
+        ctx.selection.append(folder.appendingPathComponent("second.pdf"))
+        try checkEqual(ctx.recommendedKey, .f)
+        ctx.selection = [folder.appendingPathComponent("archive.ZIP")]
+        try checkEqual(ctx.recommendedKey, .a)
+        ctx.selection.removeAll()
+        try checkEqual(ctx.recommendedKey, .w)
         ctx.timedOut = true
         try checkEqual(ctx.recommendedKey, .r)
+    }
+
+    static func testMenuSelection() throws {
+        let dir = try makeDir("menu")
+        let selected = dir.appendingPathComponent("Work", isDirectory: true)
+        try FileManager.default.createDirectory(at: selected, withIntermediateDirectories: false)
+        let similar = dir.appendingPathComponent("Workshop", isDirectory: true)
+        let folders = [dir, selected, selected.appendingPathComponent("sub"), similar].map {
+            FolderItem(id: $0.path, name: $0.lastPathComponent, path: $0.path)
+        }
+        let config = AppConfig(templates: [], openInApps: [], folders: folders, modules: ModuleToggles())
+        func context(_ urls: [URL]) -> MenuContext {
+            MenuContext(scene: .items, config: config, availableFolders: folders, folder: dir, selection: urls)
+        }
+        func actions(_ module: String, _ context: MenuContext) -> [ActionInfo] {
+            MenuCatalog.entries(for: module, in: context).flatMap { entry in
+                if let action = entry.action { return [action] }
+                return entry.submenu.compactMap(\.action)
+            }
+        }
+        let single = context([selected])
+        try checkEqual(single.workingFolder, selected)
+        try checkEqual(actions("moveTo", single).compactMap(\.payload), [similar.path])
+        let urls = ["1.HEIC", "b.PDF", "3.zip", "a.pdf", "2.JPG"].map { dir.appendingPathComponent($0) }
+        let mixed = context([selected] + urls)
+        try checkEqual(actions("copyTo", mixed).compactMap(\.payload), [dir.path, similar.path])
+        try checkEqual(actions("moveTo", mixed).compactMap(\.payload), [similar.path])
+        let media = actions("media", mixed)
+        try checkEqual(media.first?.urls, [urls[0], urls[4]])
+        try checkEqual(media.last?.urls, [urls[1], urls[3]])
+        try checkEqual(actions("compress", mixed).last?.urls, [urls[2]])
+        let multipleParents = context([selected, similar.appendingPathComponent("other.jpg")])
+        try checkEqual(actions("moveTo", multipleParents).compactMap(\.payload), [dir.path, similar.path])
+
+        var store = MenuActionStore()
+        var tags: [Int] = []
+        for index in 0..<10 {
+            store.beginMenu()
+            tags.append(store.register(ActionInfo(kind: .copyName, payload: String(index), urls: urls)))
+        }
+        try check(store.take(tags[0]) == nil, "过期菜单不能命中新选区")
+        try checkEqual(store.take(tags[8])?.payload, "8", "保留相邻菜单")
+        try check(store.take(tags[8]) == nil, "相同操作只能执行一次")
+        try checkEqual(store.take(tags[9])?.urls, urls)
     }
 
     // MARK: - 图片 / PDF 生成辅助

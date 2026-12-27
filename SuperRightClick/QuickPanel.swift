@@ -123,6 +123,21 @@ final class QuickPanelController {
 
 // MARK: - 快捷面板主窗口（不让访达失活，立即接收全部物理按键）
 
+/// 面板只展示汇总数据，切换预设和重绘时无需再遍历所有图片。
+private struct ImagePreview {
+    let totalBytes: Int64
+    let originalBytes: Int64
+    let firstOut: String
+    let allNames: String
+
+    init(_ estimates: [ImageEstimate]) {
+        totalBytes = estimates.reduce(0) { $0 + $1.estimatedBytes }
+        originalBytes = estimates.reduce(0) { $0 + $1.originalBytes }
+        firstOut = estimates.first?.outputName ?? ""
+        allNames = estimates.map(\.outputName).joined(separator: L10n.text("、"))
+    }
+}
+
 private final class QuickPrismPanel: NSPanel {
     enum Mode: Equatable {
         case root
@@ -158,7 +173,7 @@ private final class QuickPrismPanel: NSPanel {
     private var focusedListIndex: Int = 0
     private var selectedImagePreset: ImageProcessPreset = .jpg
     private var imageQuality: Double = 0.85
-    private var imageEstimates: [ImageProcessPreset: [ImageEstimate]] = [:]
+    private var imageEstimates: [ImageProcessPreset: ImagePreview] = [:]
     private var estimateTask: Task<Void, Never>?
     private var imageRows: [ImageProcessPreset: ChoiceRowView] = [:]
     private weak var imageQualityLabel: NSTextField?
@@ -282,7 +297,7 @@ private final class QuickPrismPanel: NSPanel {
     }
 
     func teardown() {
-        estimateTask?.cancel()
+        stopImagePreview()
         cancelThumbnails()
         if let mouseTracker {
             glass.removeTrackingArea(mouseTracker)
@@ -547,11 +562,11 @@ private final class QuickPrismPanel: NSPanel {
             subtitleText = L10n.text("在此处新建，或打开常用目录")
         } else {
             let count = context.selection.count
-            if context.selectedImages.count == count {
+            if isAllImages {
                 titleText = L10n.text("已选 %@ 张图片", count)
-            } else if context.selectedPDFs.count == count {
+            } else if isAllPDFs {
                 titleText = L10n.text("已选 %@ 份 PDF", count)
-            } else if context.selectedZips.count == count {
+            } else if isAllZips {
                 titleText = L10n.text("已选 %@ 个压缩包", count)
             } else {
                 titleText = L10n.text("已选 %@ 项", count)
@@ -934,11 +949,11 @@ private final class QuickPrismPanel: NSPanel {
     }
 
     private var isAllImages: Bool {
-        !context.selection.isEmpty && context.selectedImages.count == context.selection.count
+        context.selectionKind == .images
     }
 
     private var isAllPDFs: Bool {
-        !context.selection.isEmpty && context.selectedPDFs.count == context.selection.count
+        context.selectionKind == .pdfs
     }
 
     private var isPDFMode: Bool {
@@ -946,7 +961,7 @@ private final class QuickPrismPanel: NSPanel {
     }
 
     private var isAllZips: Bool {
-        !context.selection.isEmpty && context.selectedZips.count == context.selection.count
+        context.selectionKind == .zips
     }
 
     private func unavailableReason(for key: QuickKey) -> String? {
@@ -1133,10 +1148,7 @@ private final class QuickPrismPanel: NSPanel {
 
     private func enterMode(_ next: Mode) {
         if mode == .imageProcess && next != .imageProcess {
-            estimateTask?.cancel()
-            estimateTask = nil
-            imageRows.removeAll()
-            imageEstimates.removeAll()
+            stopImagePreview()
         }
         mode = next
         missedMessage = nil
@@ -1518,6 +1530,14 @@ private final class QuickPrismPanel: NSPanel {
 
     // MARK: - 内联视图 4：F 图片处理（含实时体积估算与质量滑块）
 
+    private func stopImagePreview() {
+        estimateTask?.cancel()
+        estimateTask = nil
+        imageRows.removeAll()
+        imageEstimates.removeAll()
+        if mode == .imageProcess { MediaOps.releaseThumbnails() }
+    }
+
     private func prepareImageProcess() {
         selectedImagePreset = context.config.lastChoices.imagePreset
         imageQuality = context.config.lastChoices.imageQuality
@@ -1527,7 +1547,8 @@ private final class QuickPrismPanel: NSPanel {
 
     private func refreshImageEstimates(debounce: Bool = false) {
         estimateTask?.cancel()
-        let images = context.selectedImages
+        guard isAllImages else { return }
+        let images = context.selection
         let quality = imageQuality
         let hasPNG = imageEstimates[.png] != nil
         let presets = ImageProcessPreset.allCases.filter { !hasPNG || $0.supportsQuality }
@@ -1535,7 +1556,9 @@ private final class QuickPrismPanel: NSPanel {
             if debounce { try? await Task.sleep(nanoseconds: 130_000_000) }
             guard !Task.isCancelled else { return }
             let work = Task.detached(priority: .userInitiated) {
-                MediaOps.estimates(images, presets: presets, quality: quality)
+                let estimates = MediaOps.estimates(images, presets: presets, quality: quality)
+                guard !Task.isCancelled else { return [ImageProcessPreset: ImagePreview]() }
+                return estimates.mapValues(ImagePreview.init)
             }
             let values = await withTaskCancellationHandler {
                 await work.value
@@ -1569,12 +1592,8 @@ private final class QuickPrismPanel: NSPanel {
 
     private func fallbackImageEstimate(for preset: ImageProcessPreset) -> (totalBytes: Int64, originalBytes: Int64, firstOut: String, allNames: String) {
         let origBytes = context.totalBytes ?? 0
-        if let real = imageEstimates[preset], let first = real.first {
-            let total = real.reduce(0) { $0 + $1.estimatedBytes }
-            if total > 0 {
-                let orig = real.reduce(0) { $0 + $1.originalBytes }
-                return (total, max(orig, origBytes), first.outputName, real.map(\.outputName).joined(separator: L10n.text("、")))
-            }
+        if let preview = imageEstimates[preset], preview.totalBytes > 0 {
+            return (preview.totalBytes, max(preview.originalBytes, origBytes), preview.firstOut, preview.allNames)
         }
         let ratio: Double = switch preset {
         case .jpg: 0.42 * (imageQuality / 0.85)
@@ -1601,7 +1620,7 @@ private final class QuickPrismPanel: NSPanel {
 
         col.addArrangedSubview(buildSubHeader(
             title: L10n.text("图片处理"),
-            detail: L10n.text("%@ 张图片，保存在同一文件夹，保留原图", context.selectedImages.count),
+            detail: L10n.text("%@ 张图片，保存在同一文件夹，保留原图", context.selection.count),
             iconID: "photo",
             dark: dark,
             width: w
@@ -1745,8 +1764,8 @@ private final class QuickPrismPanel: NSPanel {
     }
 
     private func executeImageProcess(preset: ImageProcessPreset, quality: Double) {
-        let images = context.selectedImages
-        guard !images.isEmpty else { return }
+        guard isAllImages else { return }
+        let images = context.selection
         let req = ImageConvertRequest(preset: preset, quality: quality)
         onDismiss()
         ActionServer.shared.perform(ActionInfo(kind: .convertImages, payload: req.encodedPayload(), urls: images))
@@ -1755,7 +1774,8 @@ private final class QuickPrismPanel: NSPanel {
     // MARK: - 内联视图 5：F 合并 PDF（支持拖拽与 ⌥↑↓ 换序）
 
     private func preparePDFMerge() {
-        let urls = context.selectedPDFs
+        guard isPDFMode else { return }
+        let urls = context.selection
         pdfItems = urls.map { url in
             let sz = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
             return PDFItemInfo(url: url, pageCount: 0, fileSize: Int64(sz), isLocked: false)

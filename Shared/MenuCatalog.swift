@@ -8,28 +8,65 @@ enum MenuScene: String, CaseIterable {
     case background
 }
 
-struct MenuContext {
-    var scene: MenuScene
-    var config: AppConfig
-    var availableFolders: [FolderItem]?
-    var cutPaths: [String] = []
+/// 每次构建菜单或设置预览时新建，所有菜单项共享这次选区的计算结果。
+final class MenuContext {
+    let scene: MenuScene
+    let config: AppConfig
+    let availableFolders: [FolderItem]?
+    let cutPaths: [String]
     /// 当前可撤销操作的简短标题（nil 表示没有可撤销的操作）
-    var undoTitle: String?
-    var undoID: String?
+    let undoTitle: String?
+    let undoID: String?
     /// 右键空白处：当前文件夹
-    var folder: URL?
+    let folder: URL?
     /// 右键文件：选中的那些。空白处一律当作没有选中项，
     /// 免得把「当前文件夹」本身剪切、移走甚至删掉
-    var selection: [URL] = []
+    let selection: [URL]
+
+    init(scene: MenuScene, config: AppConfig, availableFolders: [FolderItem]? = nil,
+         cutPaths: [String] = [], undoTitle: String? = nil, undoID: String? = nil,
+         folder: URL? = nil, selection: [URL] = []) {
+        self.scene = scene
+        self.config = config
+        self.availableFolders = availableFolders
+        self.cutPaths = cutPaths
+        self.undoTitle = undoTitle
+        self.undoID = undoID
+        self.folder = folder
+        self.selection = selection
+    }
 
     var newFileFolder: URL? { selection.count <= 1 ? workingFolder : nil }
 
     /// 右键单个文件夹就是它自己，其余情况是选中项所在的文件夹
-    var workingFolder: URL? {
+    private(set) lazy var workingFolder: URL? = {
         guard scene == .items else { return folder }
         if selection.count == 1, Self.isFolder(selection[0]) { return selection[0] }
         return selection.first?.deletingLastPathComponent() ?? folder
-    }
+    }()
+
+    fileprivate lazy var media = MediaFileClassifier.grouped(selection)
+    fileprivate lazy var usableFolders = availableFolders ?? config.orderedFoldersForQuickAccess()
+
+    /// 只遍历一次选区。按完整路径分量查找，避免把 /Work 和 /Workshop 当成父子目录。
+    fileprivate lazy var destinations: [FolderItem] = {
+        guard !selection.isEmpty, !usableFolders.isEmpty else { return [] }
+        if selection.count == 1 {
+            let path = selection[0].path
+            let prefix = path + "/"
+            return usableFolders.filter { $0.path != path && !$0.path.hasPrefix(prefix) }
+        }
+        let paths = Set(selection.lazy.map(\.path))
+        return usableFolders.filter { folder in
+            var candidate = folder.path[...]
+            while !candidate.isEmpty {
+                if paths.contains(String(candidate)) { return false }
+                guard let slash = candidate.lastIndex(of: "/") else { break }
+                candidate = candidate[..<slash]
+            }
+            return true
+        }
+    }()
 
     /// .app 之类看起来是一个文件的包不算文件夹
     static func isFolder(_ url: URL) -> Bool {
@@ -146,18 +183,19 @@ enum MenuCatalog {
     }
 
     private static func apps(_ category: String, _ context: MenuContext, urls: [URL]) -> [MenuEntry] {
-        let primary = context.config.primaryApp(category: category)?.id
         let enabled = context.config.openInApps.filter { $0.isEnabled && $0.category == category }
-        let sorted = enabled.sorted { a, b in
-            if a.id == primary { return true }
-            if b.id == primary { return false }
-            return false
+        // 取图标时已经核实安装状态，不再为选择主力应用重复查询 Launch Services。
+        var installed = enabled.compactMap { app -> (app: OpenInApp, icon: NSImage)? in
+            guard let icon = MenuIconFactory.appIcon(bundleID: app.bundleID) else { return nil }
+            return (app, icon)
         }
-        return sorted.compactMap { app in
-            // 没装的 App 取不到图标，也就不出现在菜单里
-            MenuIconFactory.appIcon(bundleID: app.bundleID).map {
-                MenuEntry(app.name, $0, ActionInfo(kind: .openIn, payload: app.id, urls: urls))
-            }
+        if let primary = context.config.primaryApp(category: category, among: installed.map(\.app)),
+           let index = installed.firstIndex(where: { $0.app.id == primary.id }), index != 0 {
+            let first = installed.remove(at: index)
+            installed.insert(first, at: 0)
+        }
+        return installed.map { app, icon in
+            MenuEntry(app.name, icon, ActionInfo(kind: .openIn, payload: app.id, urls: urls))
         }
     }
 
@@ -168,8 +206,8 @@ enum MenuCatalog {
     }
 
     private static func media(_ context: MenuContext) -> [MenuEntry] {
-        let imgs = MediaFileClassifier.images(in: context.selection)
-        let pdfs = MediaFileClassifier.pdfs(in: context.selection)
+        let imgs = context.media.images
+        let pdfs = context.media.pdfs
         var sub: [MenuEntry] = []
         if !imgs.isEmpty {
             for preset in ImageProcessPreset.allCases {
@@ -194,7 +232,7 @@ enum MenuCatalog {
         guard !urls.isEmpty else { return [] }
         var entries = [MenuEntry(L10n.text("压缩为 ZIP"), MenuIconFactory.functionIcon("compress"),
                                  ActionInfo(kind: .compress, urls: urls))]
-        let archives = MediaFileClassifier.zips(in: urls)
+        let archives = context.media.zips
         if !archives.isEmpty {
             entries.append(MenuEntry(L10n.text("解压到文件夹"), MenuIconFactory.symbol("archivebox", MenuIconFactory.orange),
                                      ActionInfo(kind: .extract, urls: archives)))
@@ -210,29 +248,21 @@ enum MenuCatalog {
 
     private static func moveTo(_ context: MenuContext) -> [MenuEntry] {
         // 本来就在里面的文件夹不用再列出来；前 2 项按近期使用置顶
-        let parents = Set(context.selection.map { $0.deletingLastPathComponent().path })
-        let folders = destinations(context).filter { parents != [$0.path] }
+        var folders = context.destinations
+        if let parent = context.selection.first?.deletingLastPathComponent().path,
+           folders.contains(where: { $0.path == parent }),
+           context.selection.dropFirst().allSatisfy({ $0.deletingLastPathComponent().path == parent }) {
+            folders.removeAll { $0.path == parent }
+        }
         return parent(L10n.text("移动到"), "moveTo", rows(folders, .moveTo, context.selection))
     }
 
     private static func copyTo(_ context: MenuContext) -> [MenuEntry] {
-        parent(L10n.text("复制到"), "copyTo", rows(destinations(context), .copyTo, context.selection))
+        parent(L10n.text("复制到"), "copyTo", rows(context.destinations, .copyTo, context.selection))
     }
 
     private static func quickFolders(_ context: MenuContext) -> [MenuEntry] {
-        parent(L10n.text("常用目录"), "quickFolders", rows(usableFolders(context), .openFolder, []))
-    }
-
-    private static func usableFolders(_ context: MenuContext) -> [FolderItem] {
-        context.availableFolders ?? context.config.orderedFoldersForQuickAccess()
-    }
-
-    /// 能放选中项的常用目录：文件夹不能放进它自己里面
-    private static func destinations(_ context: MenuContext) -> [FolderItem] {
-        guard !context.selection.isEmpty else { return [] }
-        return usableFolders(context).filter { folder in
-            !context.selection.contains { folder.path == $0.path || folder.path.hasPrefix($0.path + "/") }
-        }
+        parent(L10n.text("常用目录"), "quickFolders", rows(context.usableFolders, .openFolder, []))
     }
 
     private static func rows(_ folders: [FolderItem], _ kind: ActionKind, _ urls: [URL]) -> [MenuEntry] {
@@ -248,13 +278,14 @@ enum MenuCatalog {
             entries.append(MenuEntry(L10n.text("剪切"), MenuIconFactory.functionIcon("cutPaste"),
                                      ActionInfo(kind: .cut, urls: context.selection)))
         }
-        if let folder = context.workingFolder {
-            let movable = context.cutPaths.filter { path in
-                path != folder.path && !folder.path.hasPrefix(path + "/")
-                    && (path as NSString).deletingLastPathComponent != folder.path
+        if !context.cutPaths.isEmpty, let folder = context.workingFolder {
+            let target = folder.path
+            let movable = context.cutPaths.reduce(into: 0) { count, path in
+                if path != target && !target.hasPrefix(path + "/")
+                    && (path as NSString).deletingLastPathComponent != target { count += 1 }
             }
-            if !movable.isEmpty {
-                entries.append(MenuEntry(L10n.text("粘贴到此处（%@ 项）", movable.count),
+            if movable > 0 {
+                entries.append(MenuEntry(L10n.text("粘贴到此处（%@ 项）", movable),
                                          MenuIconFactory.symbol("arrow.down.doc", MenuIconFactory.green),
                                          ActionInfo(kind: .pasteHere, urls: [folder])))
             }

@@ -219,10 +219,18 @@ enum BatchRenameTopology {
 /// 预览与执行共用的批量改名方案（大小写卷、Unicode 规范化与拓扑换序）
 struct BatchRenamePlan: Equatable {
     let items: [BatchRenameItem]
+    let changedCount: Int
+    let conflicts: [BatchRenameConflict]
 
-    var changedCount: Int { items.filter(\.changed).count }
+    init(items: [BatchRenameItem]) {
+        self.items = items
+        changedCount = items.reduce(into: 0) { count, item in
+            if item.changed { count += 1 }
+        }
+        conflicts = items.compactMap(\.conflict)
+    }
+
     var changedItems: [BatchRenameItem] { items.filter(\.changed) }
-    var conflicts: [BatchRenameConflict] { items.compactMap(\.conflict) }
     var hasErrors: Bool { !conflicts.isEmpty }
     var firstErrorMessage: String? { conflicts.first?.message }
     var canExecute: Bool { changedCount > 0 && !hasErrors }
@@ -248,29 +256,59 @@ struct BatchRenamePlan: Equatable {
         return (String(name.dropLast(ext.count + 1)), ext, isFolder)
     }
 
-    /// 供预览和执行共用的方案构建入口
+    /// 同一选区反复编辑规则时，只复用源文件信息。目标是否被占用仍由每次预览重新读取。
+    struct Sources {
+        fileprivate struct Entry {
+            let url: URL
+            let parent: String
+            let split: (base: String, ext: String, isDirectory: Bool)
+        }
+
+        fileprivate var entries: [Entry] = []
+        fileprivate var caseSensitivity: [String: Bool] = [:]
+        fileprivate var selectedNames: [String: Set<String>] = [:]
+
+        init(urls: [URL]) {
+            var seen = Set<String>()
+            entries.reserveCapacity(urls.count)
+            for url in urls where seen.insert(url.standardizedFileURL.path).inserted {
+                let folder = url.deletingLastPathComponent()
+                let parent = folder.path
+                let sensitive = caseSensitivity[parent] ?? isCaseSensitiveVolume(folder)
+                caseSensitivity[parent] = sensitive
+                let key = normalizedKey(url.lastPathComponent, caseSensitive: sensitive)
+                selectedNames[parent, default: []].insert(key)
+                entries.append(Entry(url: url, parent: parent, split: splitFileName(for: url)))
+            }
+        }
+    }
+
+    /// 执行时从当前文件系统重新构建完整方案。
     static func build(urls: [URL], rules: BatchRenameRules,
+                      checkExistingOnDisk: Bool = true) -> BatchRenamePlan {
+        build(sources: Sources(urls: urls), rules: rules, checkExistingOnDisk: checkExistingOnDisk)
+    }
+
+    static func build(sources: Sources, rules: BatchRenameRules,
                       checkExistingOnDisk: Bool = true) -> BatchRenamePlan {
         let invalidSet = CharacterSet(charactersIn: "/:\u{0}")
         let step = max(1, rules.step)
         let digits = min(max(1, rules.digits), 6)
 
-        // 同一个路径被重复选中时只保留第一次，避免同一文件被改两次。
-        var seenSources = Set<String>()
-        let uniqueURLs = urls.filter { seenSources.insert($0.standardizedFileURL.path).inserted }
-
         struct Draft {
-            let url: URL
-            let isDir: Bool
-            let origBase: String
-            let origExt: String
             let newBase: String
             let newExt: String
             var conflict: BatchRenameConflict?
+
+            var name: String { newExt.isEmpty ? newBase : "\(newBase).\(newExt)" }
         }
 
-        var drafts: [Draft] = uniqueURLs.enumerated().map { idx, url in
-            let split = splitFileName(for: url)
+        var drafts: [Draft] = []
+        drafts.reserveCapacity(sources.entries.count)
+        var targets: [String: [String: Int]] = [:]
+        for (idx, entry) in sources.entries.enumerated() {
+            if Task.isCancelled { return BatchRenamePlan(items: []) }
+            let split = entry.split
             let origFull = split.ext.isEmpty ? split.base : "\(split.base).\(split.ext)"
 
             var working = rules.keepExtension ? split.base : origFull
@@ -302,7 +340,7 @@ struct BatchRenamePlan: Equatable {
                 finalBase = working
                 finalExt = ""
             } else {
-                let tmpURL = URL(fileURLWithPath: "/" + working)
+                let tmpURL = URL(fileURLWithPath: "/" + working, isDirectory: false)
                 let parsedExt = tmpURL.pathExtension
                 if parsedExt.isEmpty {
                     finalBase = working
@@ -313,75 +351,49 @@ struct BatchRenamePlan: Equatable {
                 }
             }
 
-            let fullNew = finalExt.isEmpty ? finalBase : "\(finalBase).\(finalExt)"
-            var conflict: BatchRenameConflict?
+            var draft = Draft(newBase: finalBase, newExt: finalExt)
+            let fullNew = draft.name
             if fullNew.rangeOfCharacter(from: invalidSet) != nil {
-                conflict = .invalidCharacters(fullNew)
+                draft.conflict = .invalidCharacters(fullNew)
             } else if fullNew.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || fullNew == "." || fullNew == ".." {
-                conflict = .emptyName
-            }
-
-            return Draft(url: url, isDir: split.isDirectory, origBase: split.base, origExt: split.ext,
-                         newBase: finalBase, newExt: finalExt, conflict: conflict)
-        }
-
-        var volumeRules: [String: Bool] = [:]
-        func keyForName(_ name: String, in parent: URL) -> String {
-            let path = parent.path
-            let sensitive = volumeRules[path] ?? isCaseSensitiveVolume(parent)
-            volumeRules[path] = sensitive
-            return normalizedKey(name, caseSensitive: sensitive)
-        }
-
-        // 检查同目录内目标名冲突（兼容不区分大小写卷与 Unicode NFC/NFD 等价）
-        let selectedNormalizedByParent: [String: Set<String>] = {
-            var map: [String: Set<String>] = [:]
-            for d in drafts {
-                let parent = d.url.deletingLastPathComponent().path
-                let key = keyForName(d.url.lastPathComponent, in: d.url.deletingLastPathComponent())
-                map[parent, default: []].insert(key)
-            }
-            return map
-        }()
-
-        var seenTargetsByParent: [String: [String: Int]] = [:]
-        var existingByParent: [String: Set<String>] = [:]
-
-        for i in drafts.indices {
-            guard drafts[i].conflict == nil else { continue }
-            let parentURL = drafts[i].url.deletingLastPathComponent()
-            let parent = parentURL.path
-            let fullNew = drafts[i].newExt.isEmpty ? drafts[i].newBase : "\(drafts[i].newBase).\(drafts[i].newExt)"
-            let norm = keyForName(fullNew, in: parentURL)
-
-            if let prevIndex = seenTargetsByParent[parent]?[norm] {
-                drafts[i].conflict = .duplicateTarget(fullNew)
-                if drafts[prevIndex].conflict == nil {
-                    drafts[prevIndex].conflict = .duplicateTarget(fullNew)
-                }
+                draft.conflict = .emptyName
             } else {
-                seenTargetsByParent[parent, default: [:]][norm] = i
-            }
-
-            if checkExistingOnDisk && drafts[i].conflict == nil {
-                let origNorm = keyForName(drafts[i].url.lastPathComponent, in: parentURL)
-                if norm != origNorm {
-                    if existingByParent[parent] == nil {
-                        let names = (try? FileManager.default.contentsOfDirectory(atPath: parent)) ?? []
-                        existingByParent[parent] = Set(names.map { keyForName($0, in: parentURL) })
+                let sensitive = sources.caseSensitivity[entry.parent] ?? false
+                let key = normalizedKey(fullNew, caseSensitive: sensitive)
+                if let previous = targets[entry.parent]?[key] {
+                    draft.conflict = .duplicateTarget(fullNew)
+                    if drafts[previous].conflict == nil {
+                        drafts[previous].conflict = .duplicateTarget(fullNew)
                     }
-                    let selectedInParent = selectedNormalizedByParent[parent] ?? []
-                    if existingByParent[parent]?.contains(norm) == true && !selectedInParent.contains(norm) {
-                        drafts[i].conflict = .occupiedByUnselected(fullNew)
+                } else {
+                    targets[entry.parent, default: [:]][key] = idx
+                }
+            }
+            drafts.append(draft)
+        }
+
+        if checkExistingOnDisk {
+            // 用目标索引查冲突，避免把目录内所有无关文件名再复制到集合。
+            for (parent, indices) in targets {
+                if Task.isCancelled { return BatchRenamePlan(items: []) }
+                let selected = sources.selectedNames[parent] ?? []
+                guard indices.keys.contains(where: { !selected.contains($0) }) else { continue }
+                let sensitive = sources.caseSensitivity[parent] ?? false
+                let names = (try? FileManager.default.contentsOfDirectory(atPath: parent)) ?? []
+                for name in names {
+                    if Task.isCancelled { return BatchRenamePlan(items: []) }
+                    let key = normalizedKey(name, caseSensitive: sensitive)
+                    if let index = indices[key], !selected.contains(key) {
+                        drafts[index].conflict = .occupiedByUnselected(drafts[index].name)
                     }
                 }
             }
         }
 
-        return BatchRenamePlan(items: drafts.map {
-            BatchRenameItem(id: $0.url, sourceURL: $0.url, isDirectory: $0.isDir,
-                            originalBase: $0.origBase, originalExt: $0.origExt,
-                            newBase: $0.newBase, newExt: $0.newExt, conflict: $0.conflict)
+        return BatchRenamePlan(items: zip(sources.entries, drafts).map { entry, draft in
+            BatchRenameItem(id: entry.url, sourceURL: entry.url, isDirectory: entry.split.isDirectory,
+                            originalBase: entry.split.base, originalExt: entry.split.ext,
+                            newBase: draft.newBase, newExt: draft.newExt, conflict: draft.conflict)
         })
     }
 

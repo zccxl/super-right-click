@@ -46,7 +46,7 @@ struct BatchRenameWindowView: View {
 
     @State private var plan = BatchRenamePlan(items: [])
     @State private var plannedRules: BatchRenameRules?
-    @State private var selection: [FileSelection]?
+    @State private var selection: (files: [FileSelection], sources: BatchRenamePlan.Sources)?
     @State private var selectionError: String?
 
     private var topErrorMessage: String? {
@@ -61,27 +61,32 @@ struct BatchRenameWindowView: View {
     private func captureSelection() async {
         guard selection == nil else { return }
         let input = urls
-        let files = await Task.detached(priority: .userInitiated) {
-            input.compactMap(FileSelection.init)
+        let snapshot = await Task.detached(priority: .userInitiated) {
+            let files = input.compactMap(FileSelection.init)
+            return (files: files, sources: BatchRenamePlan.Sources(urls: input))
         }.value
         guard !Task.isCancelled else { return }
-        guard files.count == input.count else {
+        guard snapshot.files.count == input.count else {
             selectionError = L10n.text("无法核实选区，请在访达中重新选择")
             return
         }
-        selection = files
+        selection = snapshot
     }
 
     private func updatePreview(for requested: BatchRenameRules) async {
-        guard !isRunning, selection != nil, plannedRules != requested else { return }
+        guard !isRunning, let sources = selection?.sources, plannedRules != requested else { return }
         if plannedRules != nil {
             try? await Task.sleep(nanoseconds: 100_000_000)
         }
         guard !Task.isCancelled else { return }
-        let input = urls
-        let result = await Task.detached(priority: .userInitiated) {
-            BatchRenamePlan.build(urls: input, rules: requested)
-        }.value
+        let preview = Task.detached(priority: .userInitiated) {
+            BatchRenamePlan.build(sources: sources, rules: requested)
+        }
+        let result = await withTaskCancellationHandler {
+            await preview.value
+        } onCancel: {
+            preview.cancel()
+        }
         guard !isRunning, !Task.isCancelled, requested == effectiveRules else { return }
         plan = result
         plannedRules = requested
@@ -328,8 +333,8 @@ struct BatchRenameWindowView: View {
 
                     ScrollView {
                         LazyVStack(spacing: 0) {
-                            ForEach(Array(currentPlan.items.enumerated()), id: \.element.id) { idx, item in
-                                renameRow(item: item, index: idx, oldW: oldW, newW: newW)
+                            ForEach(currentPlan.items.indices, id: \.self) { idx in
+                                renameRow(item: currentPlan.items[idx], index: idx, oldW: oldW, newW: newW)
                             }
                         }
                     }
@@ -574,7 +579,7 @@ struct BatchRenameWindowView: View {
 
         let req = BatchRenameExecuteRequest(
             requestID: reqID,
-            files: selection,
+            files: selection.files,
             rules: effectiveRules
         )
         guard let data = try? JSONEncoder().encode(req) else {

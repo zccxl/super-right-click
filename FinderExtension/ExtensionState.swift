@@ -58,29 +58,28 @@ final class ExtensionState {
     // MARK: - 菜单项对应的动作
 
     /// 菜单项只能带回一个数字，动作存在这里，点了再凭数字取
-    private var actions: [Int: ActionInfo] = [:]
-    private var nextTag = 1
-    /// 访达可能连着要好几份菜单，留足余量，不能把还在显示的那份挤掉
-    private let maxActions = 4096
+    private var actions = MenuActionStore()
+
+    func beginMenu() {
+        actions.beginMenu()
+    }
 
     func registerAction(_ info: ActionInfo) -> Int {
-        let tag = nextTag
-        nextTag += 1
-        actions[tag] = info
-        actions[tag - maxActions] = nil
-        return tag
+        actions.register(info)
     }
 
     func runAction(tag: Int) {
-        guard let action = actions.removeValue(forKey: tag) else {
+        guard let action = actions.take(tag) else {
             AppLog.write(L10n.text("点了菜单，但找不到对应的动作（%@）", tag))
             NSSound.beep()
             return
         }
-        let request = ChannelRequest(op: .action, id: UUID().uuidString, kind: action.kind,
-                                     payload: action.payload, paths: action.urls.map(\.path))
-        // 排队逐个送，先点的先做；在后台等回复，不会卡住访达
-        delivery.async { self.deliver(request) }
+        // 大批量选区的路径转换和消息传送都在同一后台队列，按点击顺序执行。
+        delivery.async {
+            let request = ChannelRequest(op: .action, id: UUID().uuidString, kind: action.kind,
+                                         payload: action.payload, paths: action.urls.map(\.path))
+            self.deliver(request)
+        }
     }
 
     // MARK: - 送达

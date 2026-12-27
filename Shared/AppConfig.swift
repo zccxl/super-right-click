@@ -274,10 +274,14 @@ struct AppConfig: Codable, Equatable {
 
     /// 获取主力终端或主力编辑器（优先用户指定，否则按常见主力顺序找已启用且已安装的）
     func primaryApp(category: String) -> OpenInApp? {
-        let preferredID = category == "terminal" ? primaryTerminalID : primaryEditorID
         let candidates = openInApps.filter {
             $0.category == category && $0.isEnabled && OpenInApp.isInstalled(bundleID: $0.bundleID)
         }
+        return primaryApp(category: category, among: candidates)
+    }
+
+    func primaryApp(category: String, among candidates: [OpenInApp]) -> OpenInApp? {
+        let preferredID = category == "terminal" ? primaryTerminalID : primaryEditorID
         if let preferredID, let exact = candidates.first(where: { $0.id == preferredID }) {
             return exact
         }

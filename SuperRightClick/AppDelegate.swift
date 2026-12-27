@@ -37,8 +37,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         HotKeyCenter.shared.start {
             QuickPanelController.shared.toggleFromHotKey()
         }
-        FinderContextReader.shared.warmUp()
-
         configObserver = NotificationCenter.default.addObserver(
             forName: .srcConfigDidChange, object: nil, queue: .main
         ) { _ in

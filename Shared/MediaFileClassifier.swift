@@ -27,8 +27,22 @@ enum MediaFileClassifier {
         urls.filter(isPDF)
     }
 
-    static func zips(in urls: [URL]) -> [URL] {
-        urls.filter(isZip)
+    /// 右键菜单允许混选，保持各类文件在访达中的原始顺序。
+    static func grouped(_ urls: [URL]) -> (images: [URL], pdfs: [URL], zips: [URL]) {
+        var images: [URL] = []
+        var pdfs: [URL] = []
+        var zips: [URL] = []
+        for url in urls {
+            let ext = url.pathExtension.lowercased()
+            if readableImageExtensions.contains(ext) {
+                images.append(url)
+            } else if ext == "pdf" {
+                pdfs.append(url)
+            } else if ext == "zip" {
+                zips.append(url)
+            }
+        }
+        return (images, pdfs, zips)
     }
 }
 

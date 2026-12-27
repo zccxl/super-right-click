@@ -3,6 +3,7 @@ import AppKit
 /// 把菜单目录里的内容变成访达能显示的菜单
 enum MenuBuilder {
     static func build(_ context: MenuContext, target: AnyObject) -> NSMenu {
+        ExtensionState.shared.beginMenu()
         let menu = NSMenu()
         // 按用户排的顺序依次添加，各功能连续排列（不加内部分隔符）
         for module in context.config.moduleOrder where context.config.modules[module] {
