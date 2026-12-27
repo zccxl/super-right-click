@@ -29,7 +29,7 @@ enum ConfigStore {
             data = try Data(contentsOf: configURL)
         } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
             let fresh = makeDefault()
-            try? write(fresh)
+            _ = try? write(fresh)
             return fresh
         } catch {
             // 只是暂时读不到（权限、磁盘忙），先用备份顶着，不要写回去
@@ -39,7 +39,7 @@ enum ConfigStore {
 
         if let (config, losses) = decode(data) {
             if losses > 0, let kept = keepDamaged(data) {
-                try? write(config)
+                _ = try? write(config)
                 report(L10n.text("设置文件里有 %@ 项读不懂，已经跳过。原文件留在 %@", losses, kept.lastPathComponent))
             }
             return config
@@ -50,25 +50,33 @@ enum ConfigStore {
         let config = restored ?? makeDefault()
         // 留底没写成就先不动原文件
         if let kept {
-            try? write(config)
+            _ = try? write(config)
             report(L10n.text("设置文件损坏，已换回%@。原文件留在 %@", restored == nil ? L10n.text("默认设置") : L10n.text("上次保存的设置"), kept.lastPathComponent))
         }
         return config
     }
 
-    static func save(_ config: AppConfig) throws {
+    @discardableResult
+    static func save(_ config: AppConfig) throws -> String? {
         lock.lock()
         defer { lock.unlock() }
-        try write(config)
+        return try write(config)
     }
 
-    private static func write(_ config: AppConfig) throws {
+    private static func write(_ config: AppConfig) throws -> String? {
         try FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         let data = try encoder.encode(config)
         try data.write(to: configURL, options: .atomic)
-        try data.write(to: backupURL, options: .atomic)
+        do {
+            try data.write(to: backupURL, options: .atomic)
+            return nil
+        } catch {
+            let warning = L10n.text("设置已保存，备份更新失败。下次保存时将重试。")
+            report(warning)
+            return warning
+        }
     }
 
     private static func decode(_ data: Data) -> (config: AppConfig, losses: Int)? {

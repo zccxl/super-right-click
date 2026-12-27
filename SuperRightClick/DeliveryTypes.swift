@@ -23,6 +23,7 @@ struct DeliveryRow {
 
 struct DeliveryReview {
     var rows: [DeliveryRow] = []
+    var removedItems: [DeliveryRow] = []
     var pageCount = 0
     var totalBytes: Int64 = 0
     var missingCount = 0
@@ -60,6 +61,7 @@ struct DeliveryViewState {
     var limitMB = "5"
     var compress = true
     var busy = false
+    var exportProgress: Double?
     var message = ""
     var isError = false
     var receipt: DeliveryReceipt?
@@ -83,6 +85,7 @@ enum DeliveryAction {
     case limitMB(String)
     case compress(Bool)
     case export(URL)
+    case cancelExport
     case reveal(URL)
     case undo
 }

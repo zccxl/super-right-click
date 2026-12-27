@@ -830,7 +830,7 @@
 "交付材料.pdf" = "Submission.pdf";
 "交付清单" = "Delivery Checklist";
 "仅保留原件" = "Keep separate";
-"仅超限时压缩图片" = "Compress images only if over the limit";
+"超限时进一步压缩图片" = "Compress further if over the limit";
 "体积上限须为正数，留空表示不限" = "Enter a positive size limit or leave it blank.";
 "共 %@ 项 · 预计 %@ 页" = "Documents: %@ · Expected pages: %@";
 "加入" = "Add";
@@ -864,7 +864,7 @@
 "新建空白材料" = "Add Requirement";
 "更多 ▾" = "More ▾";
 "有 %@ 处错误" = "Issues: %@";
-"未压缩图片" = "Original images";
+"未额外压缩" = "No extra compression";
 "材料 %@" = "Document %@";
 "材料名称" = "Document name";
 "材料顺序与核对" = "Documents in order";
@@ -945,3 +945,19 @@
 /* Delivery controls */
 "1 页" = "1 page";
 "选择文件夹期间清单有变化，请核对后重新导出" = "The checklist changed while you were choosing a folder. Review it before exporting.";
+
+"「%@」和「%@」有同名表单字段，合并可能改变填写内容，请单独保留原件" = "“%@” and “%@” share form field names. Merging may change their values. Keep the originals separate.";
+"取消导出" = "Cancel Export";
+"合并源文件合计" = "Combined source size";
+"同时选中了文件夹和里面的项目。请只选择最外层的文件夹。" = "The selection includes a folder and its contents. Select only the outermost folder.";
+"和第 %@ 项有同名表单字段，合并可能改变填写内容，请改为单独保留原件" = "Shares form field names with item %@. Merging may change their values. Keep this original separate.";
+"已取消导出" = "Export cancelled";
+"已取消导出，没有生成文件" = "Export cancelled. No file was created.";
+"已撤销" = "Undone";
+"已移除「%@」" = "Removed “%@”";
+"必需附件「%@」缺失或有变动，请重新检查" = "Required attachment “%@” is missing or has changed. Check it again.";
+"无法完整检查「%@」的表单字段，请单独保留原件" = "Couldn’t verify all form fields in “%@”. Keep the original separate.";
+"正在更改隐藏状态" = "Updating file visibility";
+"设置已保存，备份更新失败。下次保存时将重试。" = "Settings saved. The backup failed and will be retried the next time you save.";
+
+"无法核实「%@」的回收位置，请检查废纸篓" = "Couldn’t verify where “%@” was moved. Check the Trash.";

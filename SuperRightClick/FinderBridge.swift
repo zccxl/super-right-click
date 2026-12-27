@@ -171,12 +171,13 @@ enum FinderBridge {
                               parentIdentity: FileIdentity) -> Problem? {
         let parent = source.deletingLastPathComponent()
         guard FileIdentity.capture(parent)?.sameFile(as: parentIdentity) == true else { return .parentChanged }
-        if FileIdentity.capture(source)?.sameFile(as: expected) == true { return nil }
         guard let placed = verifiedDestination(path, in: parent, mode: .move, before: nil,
                                                sourceIdentity: expected) else {
             return Problem(reason: L10n.text("无法核实恢复位置，请检查「%@」", parent.path))
         }
         let actual = URL(fileURLWithPath: placed.path)
+        if actual.lastPathComponent == source.lastPathComponent,
+           FileIdentity.capture(source)?.sameFile(as: expected) == true { return nil }
         do {
             try FileOps.moveExact(from: actual, to: source, expected: expected, parentIdentity: parentIdentity)
             return nil

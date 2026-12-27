@@ -35,7 +35,7 @@ struct ActionInfo {
     var urls: [URL] = []
     /// 绑定打开菜单或面板时的选区，与点击去重和剪切批次分别校验。
     var selectionID: String?
-    /// 快捷面板已复核的目录。后台开始传输时还需核对同一份身份。
+    /// 菜单或快捷面板显示时记录的目录。后台开始传输时还需核对同一份身份。
     var confirmedFolder: FolderProbe.Status.Identity?
 }
 
@@ -64,6 +64,7 @@ struct ChannelRequest: Codable {
     var paths: [String]?
     var selectionID: String?
     var folder: String?
+    var confirmedFolder: FolderProbe.Status.Identity?
 }
 
 struct ChannelResponse: Codable {
@@ -74,4 +75,5 @@ struct ChannelResponse: Codable {
     var undoID: String?
     var cutSummary: CutSummary?
     var canDeleteForever: Bool?
+    var folderStatus: [String: FolderProbe.Status]?
 }

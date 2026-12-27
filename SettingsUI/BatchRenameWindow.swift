@@ -134,6 +134,11 @@ struct BatchRenameWindowView: View {
         .onReceive(NotificationCenter.default.publisher(for: .srcBatchRenameFinish)) { note in
             handleFinish(note)
         }
+        .onReceive(NotificationCenter.default.publisher(for: .srcBatchRenameUndone)) { note in
+            guard let id = note.userInfo?["requestID"] as? String,
+                  let paths = note.userInfo?["paths"] as? [String] else { return }
+            session.didUndo(requestID: id, paths: paths)
+        }
     }
 
     // MARK: - 顶部标题栏（49pt + 锁形「扩展名不变」）
@@ -388,7 +393,10 @@ struct BatchRenameWindowView: View {
             HStack(spacing: 6) {
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 5) {
-                        if destination != nil {
+                        if session.undonePaths.contains(sourcePath) {
+                            Text(L10n.text("已撤销")).foregroundStyle(PrismUI.muted)
+                            Text(item.originalName).foregroundStyle(PrismUI.ink)
+                        } else if destination != nil {
                             Text(L10n.text("已完成")).foregroundStyle(PrismUI.cyan)
                             Text(location.lastPathComponent).foregroundStyle(PrismUI.ink)
                         } else if let conflict {

@@ -3,15 +3,22 @@ import ImageIO
 import PDFKit
 import UniformTypeIdentifiers
 
-/// 交付清单的检查和换件比较。会读取文件内容，只在后台调用，不改动原件。
+/// 交付清单的检查和换件比较。只有 inspect 读取原件，在后台调用。
 enum DeliveryInspector {
     static func inspect(_ items: [DeliveryItem], previous: DeliveryReview?) -> DeliveryReview {
         var review = DeliveryReview()
-        for item in items {
+        var fields = PDFFieldOwners()
+        var conflicts: [Int: Int] = [:]
+        for (index, item) in items.enumerated() {
             autoreleasepool {
                 var row = DeliveryRow(item: item)
                 do {
-                    try check(&row)
+                    let content = try check(&row)
+                    row.pages = content.pages
+                    row.warning = content.warning
+                    if let earlier = fields.register(content.fieldNames, at: index) {
+                        conflicts[index] = earlier
+                    }
                 } catch {
                     let problem = Problem(error)
                     row.error = problem.reason
@@ -27,15 +34,37 @@ enum DeliveryInspector {
             review.totalBytes += review.rows[index].size
         }
         compareSources(&review.rows)
-        if let previous { markChanges(&review.rows, since: previous.rows) }
-        return review
+        // 同一原件重复加入时优先说明文件重复。
+        for (index, earlier) in conflicts where review.rows[index].error == nil {
+            review.rows[index].error = L10n.text("和第 %@ 项有同名表单字段，合并可能改变填写内容，请改为单独保留原件", earlier + 1)
+        }
+        return compare(review, previous: previous)
+    }
+
+    /// 导出或撤销后基准会改变，只用两版清单里的快照重新比较。
+    static func compare(_ review: DeliveryReview, previous: DeliveryReview?) -> DeliveryReview {
+        var result = review
+        result.rows = review.rows.map(\.withoutChanges)
+        result.removedItems = []
+        if let previous {
+            markChanges(&result.rows, since: previous.rows)
+            let ids = Set(result.rows.map(\.item.id))
+            result.removedItems = previous.rows.compactMap { ids.contains($0.item.id) ? nil : $0.withoutChanges }
+        }
+        return result
     }
 
     // MARK: - 单项检查
 
-    private static func check(_ row: inout DeliveryRow) throws {
+    private struct Content {
+        var pages = 0
+        var warning: String?
+        var fieldNames = Set<String>()
+    }
+
+    private static func check(_ row: inout DeliveryRow) throws -> Content {
         guard let url = row.item.url else {
-            guard row.item.required else { return }
+            guard row.item.required else { return Content() }
             throw Problem(reason: L10n.text("缺少必需材料"), isGone: true)
         }
         let found = try FileIdentity.version(of: url)
@@ -53,22 +82,20 @@ enum DeliveryInspector {
         guard (try? url.resourceValues(forKeys: [.isAliasFileKey]))?.isAliasFile != true else {
             throw Problem(reason: L10n.text("这是替身或符号链接，请选择原件"))
         }
-        guard row.item.included else { return }
-        guard found.identity.type == S_IFREG, MediaFileClassifier.isPDF(url) || MediaFileClassifier.isImage(url) else {
+        guard row.item.included else { return Content() }
+        let isPDF = MediaFileClassifier.isPDF(url)
+        guard found.identity.type == S_IFREG, isPDF || MediaFileClassifier.isImage(url) else {
             throw Problem(reason: L10n.text("只能合并 PDF 和图片，请换一份文件，或改为单独保留原件"))
         }
 
-        if approved != nil, let known = cached(found, isPDF: MediaFileClassifier.isPDF(url)) {
-            (row.pages, row.warning) = known
-            return
-        }
+        if approved != nil, let known = cached(found, isPDF: isPDF) { return known }
 
         // 先读一个字节：分清没有权限和文件损坏，也让 iCloud 里的文件下载完，再记录版本
         let handle = try FileHandle(forReadingFrom: url)
         defer { try? handle.close() }
         _ = try handle.read(upToCount: 1)
         let version = try FileIdentity.version(of: url)
-        let content = Result { try MediaFileClassifier.isPDF(url) ? readPDF(url) : readImage(url) }
+        let content = Result { try isPDF ? readPDF(url) : readImage(url) }
         guard version.identity.unchangedContent(comparedTo: found.identity),
               try FileIdentity.version(of: url).unchangedContent(comparedTo: version) else {
             row.item.version = approved
@@ -76,14 +103,23 @@ enum DeliveryInspector {
         }
         row.item.version = version
         let result = try content.get()
-        (row.pages, row.warning) = result
+        // 还要计入集合中每个字符串和散列表槽位的开销，避免大表单撑满缓存。
+        let fieldCost = result.fieldNames.reduce(0) { $0 + 48 + $1.utf8.count }
         cacheLock.lock()
-        if cache.count >= 10_000 { cache.removeAll() }
-        cache[ContentKey(version, isPDF: MediaFileClassifier.isPDF(url))] = result
-        cacheLock.unlock()
+        defer { cacheLock.unlock() }
+        let key = ContentKey(version, isPDF: isPDF)
+        if cache[key] == nil {
+            if cache.count >= 10_000 || cachedFieldBytes + fieldCost > 16 * 1024 * 1024 {
+                cache.removeAll()
+                cachedFieldBytes = 0
+            }
+            cache[key] = result
+            cachedFieldBytes += fieldCost
+        }
+        return result
     }
 
-    /// 换序、改必填都会整份重查。文件一点没变时沿用读出的页数，不再解码。
+    /// 换序、改必填都会整份重查。版本相同时沿用页数、签名提醒和字段名，重新判断本次组合的冲突。
     private struct ContentKey: Hashable {
         let source: Source
         let size, mtimeSec, mtimeNsec: Int64
@@ -99,15 +135,16 @@ enum DeliveryInspector {
     }
 
     private static let cacheLock = NSLock()
-    private static var cache: [ContentKey: (pages: Int, warning: String?)] = [:]
+    private static var cache: [ContentKey: Content] = [:]
+    private static var cachedFieldBytes = 0
 
-    private static func cached(_ version: FileIdentity.Version, isPDF: Bool) -> (pages: Int, warning: String?)? {
+    private static func cached(_ version: FileIdentity.Version, isPDF: Bool) -> Content? {
         cacheLock.lock()
         defer { cacheLock.unlock() }
         return cache[ContentKey(version, isPDF: isPDF)]
     }
 
-    private static func readPDF(_ url: URL) throws -> (pages: Int, warning: String?) {
+    private static func readPDF(_ url: URL) throws -> Content {
         guard let document = PDFDocument(url: url) else {
             throw Problem(reason: L10n.text("打不开或没有页面，请重新获取这份文件"))
         }
@@ -115,48 +152,12 @@ enum DeliveryInspector {
         guard !document.isEncrypted, !document.isLocked else {
             throw Problem(reason: L10n.text("PDF 已加密，请解锁另存后再选用，或改为单独保留原件"))
         }
-        guard document.pageCount > 0, let content = document.documentRef else {
-            throw Problem(reason: L10n.text("打不开或没有页面，请重新获取这份文件"))
-        }
-        // PDFKit 对缺失的页也会给出空白页，要看底层的页是否存在
-        for number in 1...document.pageCount where content.page(at: number) == nil {
-            throw Problem(reason: L10n.text("第 %@ 页读不出来，文件可能已经损坏", number))
-        }
-        return (document.pageCount, isSigned(content)
-            ? L10n.text("含电子签名，合并后的副本无法再验证签名，请核对原件，或改为单独保留原件") : nil)
+        let form = try PDFFormInfo(document, name: url.lastPathComponent)
+        let warning = form.isSigned ? L10n.text("含电子签名，合并后的副本无法再验证签名，请核对原件，或改为单独保留原件") : nil
+        return Content(pages: document.pageCount, warning: warning, fieldNames: form.names)
     }
 
-    /// 只认填了签名数据的签名栏，空白签名栏不算。不判断签名是否有效。
-    private static func isSigned(_ document: CGPDFDocument) -> Bool {
-        var form: CGPDFDictionaryRef?
-        var fields: CGPDFArrayRef?
-        guard let catalog = document.catalog, CGPDFDictionaryGetDictionary(catalog, "AcroForm", &form), let form,
-              CGPDFDictionaryGetArray(form, "Fields", &fields), let fields else { return false }
-        var remaining = 20_000 // 损坏的表单可能循环引用
-        func containsSignature(_ fields: CGPDFArrayRef, inherited: Bool, depth: Int) -> Bool {
-            guard depth < 32 else { return false }
-            for index in 0..<CGPDFArrayGetCount(fields) {
-                remaining -= 1
-                guard remaining > 0 else { return false }
-                var field: CGPDFDictionaryRef?
-                guard CGPDFArrayGetDictionary(fields, index, &field), let field else { continue }
-                var type: UnsafePointer<CChar>?
-                let isSignature = CGPDFDictionaryGetName(field, "FT", &type)
-                    ? type.map { String(cString: $0) } == "Sig" : inherited
-                var value: CGPDFDictionaryRef?
-                var signedBytes: CGPDFArrayRef?
-                if isSignature, CGPDFDictionaryGetDictionary(field, "V", &value), let value,
-                   CGPDFDictionaryGetArray(value, "ByteRange", &signedBytes) { return true }
-                var kids: CGPDFArrayRef?
-                if CGPDFDictionaryGetArray(field, "Kids", &kids), let kids,
-                   containsSignature(kids, inherited: isSignature, depth: depth + 1) { return true }
-            }
-            return false
-        }
-        return containsSignature(fields, inherited: false, depth: 0)
-    }
-
-    private static func readImage(_ url: URL) throws -> (pages: Int, warning: String?) {
+    private static func readImage(_ url: URL) throws -> Content {
         let data = try Data(contentsOf: url)
         let options = [kCGImageSourceShouldCache: false] as CFDictionary
         guard let source = CGImageSourceCreateWithData(data as CFData, options), CGImageSourceGetCount(source) > 0,
@@ -174,7 +175,7 @@ enum DeliveryInspector {
         guard !data.withUnsafeBytes({ isTruncated($0, type: type) }) else {
             throw Problem(reason: L10n.text("图片不完整，可能没有下载完，请重新获取"))
         }
-        return (1, nil)
+        return Content(pages: 1)
     }
 
     /// 系统会把没下载完的图片当成完整图片，缺的部分留空。这里按格式核对结尾，其他格式由系统拒绝。
@@ -349,7 +350,134 @@ enum DeliveryInspector {
 private extension DeliveryRow {
     var size: Int64 { item.version?.identity.size ?? 0 }
 
+    var withoutChanges: DeliveryRow {
+        var row = self
+        row.change = nil
+        row.previousURL = nil
+        return row
+    }
+
     mutating func warn(_ text: String) {
         warning = [warning, text].compactMap { $0 }.joined(separator: L10n.text("；"))
+    }
+}
+
+/// PDFKit 插页时会把不同原件的同名字段当成同一项。每份原件内的多个控件可以共用一个字段。
+struct PDFFieldOwners {
+    private var first: [String: Int] = [:]
+
+    mutating func register(_ names: Set<String>, at index: Int) -> Int? {
+        var conflict: Int?
+        for name in names {
+            if let earlier = first[name] {
+                conflict = min(conflict ?? earlier, earlier)
+            } else {
+                first[name] = index
+            }
+        }
+        return conflict
+    }
+}
+
+/// 普通合并和交付清单共用。只读底层字典，不创建 PDFKit 页面、批注或外观图像。
+struct PDFFormInfo {
+    private(set) var names = Set<String>()
+    private(set) var isSigned = false
+    // 限制表单树和页面控件的总访问量，超限时中止，避免漏检后面的字段。
+    private var remainingEntries = 20_000
+    private var remainingNameBytes = 4 * 1024 * 1024
+    private let invalid: Problem
+
+    init(_ document: PDFDocument, name: String) throws {
+        guard document.pageCount > 0, let pdf = document.documentRef, let catalog = pdf.catalog else {
+            throw Problem(reason: L10n.text("打不开或没有页面，请重新获取这份文件"))
+        }
+        invalid = Problem(reason: L10n.text("无法完整检查「%@」的表单字段，请单独保留原件", name))
+        if let form = try dictionary(catalog, "AcroForm"), let fields = try array(form, "Fields") {
+            var visited = Set<CGPDFDictionaryRef>()
+            try readFields(fields, prefix: nil, signature: false, depth: 0, visited: &visited)
+        }
+        // 有些控件只出现在页批注里，或 Parent 链和 Kids 树不一致。按页面实际引用另查一次。
+        for number in 1...document.pageCount {
+            // PDFKit 对缺失的页也会给出空白页，要看底层的页是否存在。
+            guard let page = pdf.page(at: number)?.dictionary else {
+                throw Problem(reason: L10n.text("第 %@ 页读不出来，文件可能已经损坏", number))
+            }
+            guard let annotations = try array(page, "Annots") else { continue }
+            for index in 0..<CGPDFArrayGetCount(annotations) {
+                let annotation = try entry(annotations, index)
+                var type: UnsafePointer<CChar>?
+                guard CGPDFDictionaryGetName(annotation, "Subtype", &type), let type,
+                      String(cString: type) == "Widget" else { continue }
+                guard remainingEntries > 0 else { throw invalid }
+                remainingEntries -= 1
+                if let name = try fieldName(annotation) { names.insert(name) }
+            }
+        }
+    }
+
+    private mutating func readFields(_ fields: CGPDFArrayRef, prefix: String?, signature: Bool, depth: Int,
+                                     visited: inout Set<CGPDFDictionaryRef>) throws {
+        let count = CGPDFArrayGetCount(fields)
+        guard depth < 32, count <= remainingEntries else { throw invalid }
+        remainingEntries -= count
+        for index in 0..<count {
+            let field = try entry(fields, index)
+            guard visited.insert(field).inserted else { continue } // 重复或循环的 Kids 引用
+            let name = try fieldName(field, prefix: prefix)
+            var type: UnsafePointer<CChar>?
+            let isSignature = CGPDFDictionaryGetName(field, "FT", &type)
+                ? type.map { String(cString: $0) } == "Sig" : signature
+            // 只认填了签名数据的签名栏，不判断签名是否有效。
+            var value: CGPDFDictionaryRef?
+            if isSignature, CGPDFDictionaryGetDictionary(field, "V", &value), let value,
+               CGPDFDictionaryGetArray(value, "ByteRange", nil) { isSigned = true }
+            if let kids = try array(field, "Kids"), CGPDFArrayGetCount(kids) > 0 {
+                try readFields(kids, prefix: name, signature: isSignature, depth: depth + 1, visited: &visited)
+            } else if let name {
+                names.insert(name)
+            }
+        }
+    }
+
+    /// 缺少 T 的控件沿用父字段名。整条链都未命名时没有可关联的名称，显式空字符串仍是一个名称。
+    private mutating func fieldName(_ field: CGPDFDictionaryRef, prefix: String? = nil, depth: Int = 0) throws -> String? {
+        guard depth < 32 else { throw invalid }
+        var prefix = prefix
+        if prefix == nil, let parent = try dictionary(field, "Parent") {
+            prefix = try fieldName(parent, depth: depth + 1)
+        }
+        var raw: CGPDFStringRef?
+        guard CGPDFDictionaryGetString(field, "T", &raw), let raw else {
+            if CGPDFDictionaryGetObject(field, "T", nil) { throw invalid }
+            return prefix
+        }
+        guard CGPDFStringGetLength(raw) <= remainingNameBytes, let text = CGPDFStringCopyTextString(raw) else {
+            throw invalid
+        }
+        let name = (prefix.map { $0 + "." } ?? "") + (text as String)
+        remainingNameBytes -= name.utf8.count
+        guard remainingNameBytes >= 0 else { throw invalid }
+        return name
+    }
+
+    private func entry(_ array: CGPDFArrayRef, _ index: Int) throws -> CGPDFDictionaryRef {
+        var entry: CGPDFDictionaryRef?
+        guard CGPDFArrayGetDictionary(array, index, &entry), let entry else { throw invalid }
+        return entry
+    }
+
+    private func array(_ source: CGPDFDictionaryRef, _ key: String) throws -> CGPDFArrayRef? {
+        var result: CGPDFArrayRef?
+        if CGPDFDictionaryGetArray(source, key, &result) { return result }
+        if CGPDFDictionaryGetObject(source, key, nil) { throw invalid }
+        return nil
+    }
+
+    private func dictionary(_ source: CGPDFDictionaryRef, _ key: String) throws -> CGPDFDictionaryRef? {
+        var result: CGPDFDictionaryRef?
+        if CGPDFDictionaryGetDictionary(source, key, &result) { return result }
+        if CGPDFDictionaryGetObject(source, key, nil) { throw invalid }
+        return nil
     }
 }

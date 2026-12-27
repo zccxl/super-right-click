@@ -44,7 +44,7 @@ final class ActionServer: AppEngineProtocol {
     // MARK: - AppEngineProtocol
 
     func performUndo(expectedID: String?, completion: ((Result<String, Problem>) -> Void)? = nil) {
-        guard let expectedID, UndoCenter.shared.hasUndo else {
+        guard let expectedID, let recordID = UndoCenter.shared.recordID(forToken: expectedID) else {
             let problem = Problem(reason: L10n.text("没有可撤销的操作"))
             DispatchQueue.main.async {
                 if let completion {
@@ -60,7 +60,7 @@ final class ActionServer: AppEngineProtocol {
             let result = UndoCenter.shared.undo(expectedID: expectedID)
             DispatchQueue.main.async {
                 defer { self.end(id) }
-                if case .success = result { DeliveryController.shared.didUndo(expectedID) }
+                if case .success = result { DeliveryController.shared.didUndo(recordID) }
                 self.onStateChanged?()
                 if let completion {
                     completion(result)
@@ -168,6 +168,7 @@ final class ActionServer: AppEngineProtocol {
                                      qos: .userInitiated, attributes: .concurrent)
 
     func start() {
+        refreshMenuFolders()
         // 预热签名要求、扫描旧扩展无需阻塞菜单栏启动。每次连接仍由 isOurExtension 验证。
         work.async {
             PeerCheck.prepare()
@@ -195,6 +196,13 @@ final class ActionServer: AppEngineProtocol {
 
     // MARK: - 本地通道
 
+    /// 目录由主程序在后台探测。沙盒扩展只使用菜单显示时的身份，执行前再核实。
+    func refreshMenuFolders() {
+        work.async {
+            FolderProbe.shared.refresh(ConfigStore.load().folders.filter(\.isEnabled).map(\.path))
+        }
+    }
+
     /// 在通道的线程上执行，要尽快返回：用户正等着菜单弹出来
     func respond(to data: Data) -> Data? {
         guard let request = try? JSONDecoder().decode(ChannelRequest.self, from: data) else {
@@ -213,16 +221,22 @@ final class ActionServer: AppEngineProtocol {
                 return try? JSONEncoder().encode(ChannelResponse(op: .prepareSelection))
             }
             let undo = UndoCenter.shared.current
+            let config = ConfigStore.load()
+            let paths = config.folders.filter(\.isEnabled).map(\.path)
+            let probe = FolderProbe.shared
+            var status: [String: FolderProbe.Status] = [:]
+            for path in paths { status[path] = probe.status(path) }
+            probe.refresh(paths)
             return try? JSONEncoder().encode(ChannelResponse(
-                op: .sync, config: ConfigStore.load(), undoTitle: undo?.title, undoID: undo?.id,
+                op: .sync, config: config, undoTitle: undo?.title, undoID: undo?.id,
                 cutSummary: cuts.snapshot?.summary(for: request.folder),
-                canDeleteForever: selection?.canDeleteForever))
+                canDeleteForever: selection?.canDeleteForever, folderStatus: status))
         case .action:
             guard let kind = request.kind else { return nil }
             if isFirstTime(request.id) {
                 let action = ActionInfo(kind: kind, payload: request.payload,
                                         urls: (request.paths ?? []).map { URL(fileURLWithPath: $0, isDirectory: false) },
-                                        selectionID: request.selectionID)
+                                        selectionID: request.selectionID, confirmedFolder: request.confirmedFolder)
                 DispatchQueue.main.async { self.perform(action) }
             }
             return try? JSONEncoder().encode(ChannelResponse(
@@ -252,7 +266,9 @@ final class ActionServer: AppEngineProtocol {
         case .newFile: newFile(template: action.payload, in: urls.first)
         case .newFileNamed: newFileNamed(action.payload, in: urls.first)
         case .openIn: open(urls, inApp: action.payload)
-        case .moveTo, .copyTo, .cut, .trash, .deleteForever:
+        case .delivery where urls.isEmpty:
+            DeliveryController.shared.open([], selected: nil)
+        case .moveTo, .copyTo, .cut, .trash, .deleteForever, .delivery, .toggleHiddenItem:
             guard let batch = selections.lookup(action.selectionID) else {
                 return show(.info, L10n.text("超右已就绪，请重新打开右键菜单或快捷面板"))
             }
@@ -265,15 +281,19 @@ final class ActionServer: AppEngineProtocol {
                 return show(.failure, L10n.text("无法核实选区，请在访达中重新选择"))
             }
             switch action.kind {
+            case .delivery: DeliveryController.shared.open(urls, selected: batch.files)
+            case .toggleHiddenItem: toggleHiddenItems(batch.files)
             case .cut: saveCut(batch.files)
             case .trash: trash(batch.files)
             case .deleteForever: confirmDelete(urls, selection: batch.files)
             default:
-                guard let path = action.payload else { return }
+                guard let path = action.payload, let confirmed = action.confirmedFolder else {
+                    return show(.info, L10n.text("请重新打开右键菜单或快捷面板后再试"))
+                }
                 let copying = action.kind == .copyTo
                 transfer(batch.files, to: URL(fileURLWithPath: path, isDirectory: true),
                          copying ? .copy : .move, copying ? L10n.text("复制") : L10n.text("移动"),
-                         confirmedFolder: action.confirmedFolder)
+                         confirmedFolder: confirmed)
             }
         case .pasteHere: paste(into: urls.first, id: action.payload, selection: selections.lookup(action.selectionID))
         case .cancelCut:
@@ -288,14 +308,9 @@ final class ActionServer: AppEngineProtocol {
         case .extract: extract(urls)
         case .copyFile: copyFiles(urls)
         case .fileInfo: showInfo(urls)
-        case .toggleHiddenItem: toggleHiddenItems(urls)
         case .batchRename: openBatchRename(urls: urls)
         case .convertImages: convertImages(urls, payload: action.payload)
         case .mergePDFs: mergePDFs(urls)
-        case .delivery:
-            let selection = selections.lookup(action.selectionID)
-            let bound = selection?.matches(urls) == true ? selection?.files : nil
-            DeliveryController.shared.open(urls, selected: bound)
         case .undo: performUndo(expectedID: action.payload, completion: nil)
         }
     }
@@ -338,6 +353,7 @@ final class ActionServer: AppEngineProtocol {
 
     /// 带进度回调的后台任务：实时更新 runningJobs 与 HUD 进度条。
     private func inBackgroundWithProgress<T>(_ title: String,
+                                             onProgress: ((Double) -> Void)? = nil,
                                              _ body: @escaping (@escaping (Double) -> Void) -> T,
                                              then report: @escaping (T) -> Void) {
         let id = begin(title, delayedNotice: false)
@@ -350,6 +366,7 @@ final class ActionServer: AppEngineProtocol {
                 lastUpdate = now
                 DispatchQueue.main.async {
                     self.updateProgress(id, progress)
+                    onProgress?(progress)
                     HUD.shared.show(Notice(kind: .working, title: title + "…",
                                            detail: "\(Int((progress * 100).rounded()))%",
                                            progress: progress, jobID: id))
@@ -555,6 +572,11 @@ final class ActionServer: AppEngineProtocol {
                           then finish: @escaping (TransferReport) -> Void = { _ in }) {
         inBackground(L10n.text("正在%@到「%@」", verb, folder.lastPathComponent)) {
             var report = TransferReport(verb: verb, folder: folder)
+            let sources = files.map(\.sourceURL)
+            guard !BatchRenamePlan.hasOverlappingSelection(sources) else {
+                report.failed = sources.map { ($0, Problem.overlappingFiles) }
+                return report
+            }
             let target = expectedFolder ?? FileIdentity.capture(folder)
             for file in files {
                 let source = URL(fileURLWithPath: file.path, isDirectory: file.identity.isDirectory)
@@ -581,7 +603,9 @@ final class ActionServer: AppEngineProtocol {
                 case .alreadyThere:
                     report.alreadyThere.append(source)
                 case .failed(let problem):
+                    // 跨卷移动和目录复制必须走快照核验流程，不能在权限失败后绕过它重试。
                     if problem.isPrivacyBlock, expectedFolder == nil, !problem.isPartialMove,
+                       mode == .move ? file.identity.volume == target.volume : !file.identity.isDirectory,
                        FileIdentity.capture(source)?.sameFile(as: file.identity) == true,
                        FileIdentity.capture(folder)?.sameFile(as: target) == true {
                         let fallback = FinderBridge.transferDetailed(source, into: folder, mode: mode)
@@ -752,6 +776,11 @@ final class ActionServer: AppEngineProtocol {
         inBackground(L10n.text("正在移到废纸篓")) {
             var trashed: [UndoCenter.TrashItem] = []
             var failed: [(source: URL, problem: Problem)] = []
+            let sources = files.map(\.sourceURL)
+            guard !BatchRenamePlan.hasOverlappingSelection(sources) else {
+                failed = sources.map { ($0, Problem.overlappingFiles) }
+                return (trashed, failed)
+            }
             for file in files {
                 let source = URL(fileURLWithPath: file.path, isDirectory: file.identity.isDirectory)
                 do {
@@ -869,23 +898,33 @@ final class ActionServer: AppEngineProtocol {
         }
     }
 
-    private func toggleHiddenItems(_ urls: [URL]) {
-        var hidden = 0, visible = 0
-        var failed: [Notice.Failure] = []
-        for url in urls {
-            do {
-                if try FileOps.toggleHidden(url) { hidden += 1 } else { visible += 1 }
-            } catch {
-                failed.append((url.lastPathComponent, Problem(error)))
+    private func toggleHiddenItems(_ files: [FileSelection]) {
+        inBackground(L10n.text("正在更改隐藏状态")) {
+            var hidden = 0, visible = 0
+            var failed: [Notice.Failure] = []
+            for file in files {
+                let url = file.sourceURL
+                do {
+                    guard try FileIdentity.read(url).sameFile(as: file.identity) else {
+                        throw Problem(reason: L10n.text("文件和选中时不一样了，请重新选择"))
+                    }
+                    if try FileOps.toggleHidden(url) { hidden += 1 } else { visible += 1 }
+                } catch {
+                    failed.append((url.lastPathComponent, Problem(error)))
+                }
             }
+            return (hidden, visible, failed)
+        } then: { hidden, visible, failed in
+            guard failed.isEmpty else {
+                return self.show(.failure(L10n.text("更改"), done: hidden + visible, failed))
+            }
+            let parts = [hidden > 0 ? L10n.text("已隐藏 %@ 项", hidden) : nil,
+                         visible > 0 ? L10n.text("已取消隐藏 %@ 项", visible) : nil]
+            self.show(.success, parts.compactMap { $0 }.joined(separator: L10n.text("，")),
+                      hidden > 0 ? L10n.text("想再看到：小工具 → 切换显示隐藏文件") : nil)
         }
-        guard failed.isEmpty else { return show(.failure(L10n.text("更改"), done: hidden + visible, failed)) }
-        let parts = [hidden > 0 ? L10n.text("已隐藏 %@ 项", hidden) : nil, visible > 0 ? L10n.text("已取消隐藏 %@ 项", visible) : nil]
-        show(.success, parts.compactMap { $0 }.joined(separator: L10n.text("，")),
-             hidden > 0 ? L10n.text("想再看到：小工具 → 切换显示隐藏文件") : nil)
     }
 
-    /// 替用户按访达自带的 ⇧⌘. ，马上生效，窗口和正在进行的拷贝都不受影响
     private func toggleHiddenFiles() {
         // 访达只在启动时读这项偏好，快捷键也不会改它。一起改掉，下次启动后才还是现在的样子
         let finder = "com.apple.finder" as CFString, key = "AppleShowAllFiles" as CFString
@@ -974,16 +1013,21 @@ final class ActionServer: AppEngineProtocol {
     }
 
     func exportDelivery(_ state: DeliveryViewState, plan: DeliveryPlan, into folder: URL,
+                        cancellation: DeliveryCancellation, onProgress: @escaping (Double) -> Void,
                         completion: @escaping (DeliveryReview, Result<DeliveryReceipt, Problem>) -> Void) {
-        inBackgroundWithProgress(L10n.text("正在核对并导出交付清单")) { progress in
+        inBackgroundWithProgress(L10n.text("正在核对并导出交付清单"), onProgress: onProgress) { progress in
             var review = state.review
             do {
                 let parent = try FileIdentity.read(folder)
                 review = DeliveryInspector.inspect(review.items, previous: state.receipt?.review)
-                let output = try plan.export(review, into: folder, parent: parent, progress: progress)
+                let output = try plan.export(review, into: folder, parent: parent,
+                                             cancellation: cancellation, progress: progress)
                 let receipt = review.receipt(for: output, undo: .shared)
                 return (review, Result<DeliveryReceipt, Problem>.success(receipt))
             } catch {
+                if !cancellation.isCancelled {
+                    review = DeliveryInspector.inspect(review.items, previous: state.receipt?.review)
+                }
                 return (review, .failure(Problem(error)))
             }
         } then: { review, result in
@@ -1076,7 +1120,7 @@ final class ActionServer: AppEngineProtocol {
                 if !result.succeeded.isEmpty {
                     let items = result.succeeded.map {
                         UndoCenter.RenameItem(oldURL: $0.source, newURL: $0.destination,
-                                              identity: $0.identity)
+                                              identity: $0.identity, requestID: request.requestID)
                     }
                     undoID = UndoCenter.shared.record(.batchRename(items: items))
                     self.onStateChanged?()

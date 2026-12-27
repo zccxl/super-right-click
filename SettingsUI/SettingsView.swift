@@ -59,8 +59,7 @@ final class ConfigModel: ObservableObject {
             // 最近使用记录由主程序写入。两个模块在主线程串行保存各自负责的字段。
             var updated = config
             updated.lastChoices = ConfigStore.load().lastChoices
-            try ConfigStore.save(updated)
-            warning = nil
+            warning = try ConfigStore.save(updated)
             // 通知主程序立即刷新热键与菜单栏状态
             NotificationCenter.default.post(name: .srcConfigDidChange, object: nil)
         } catch {

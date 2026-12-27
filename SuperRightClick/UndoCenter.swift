@@ -46,6 +46,7 @@ final class UndoCenter {
         let oldURL: URL
         var newURL: URL
         let identity: FileIdentity
+        var requestID: String?
     }
 
     struct TrashItem {
@@ -89,6 +90,20 @@ final class UndoCenter {
     private let undoLock = NSLock()
     private var transaction: Transaction?
     private var transactionID = UUID().uuidString
+    // 重试要签发新令牌使旧菜单失效。窗口始终通过首次登记的编号跟踪同一笔撤销。
+    private var recordID: String?
+
+    func retryToken(for record: String) -> String? {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return transaction != nil && record == recordID ? transactionID : nil
+    }
+
+    func recordID(forToken token: String) -> String? {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return transaction != nil && token == transactionID ? recordID : nil
+    }
 
     var current: (title: String, id: String)? {
         stateLock.lock()
@@ -105,6 +120,7 @@ final class UndoCenter {
         defer { stateLock.unlock() }
         self.transaction = transaction
         transactionID = UUID().uuidString
+        recordID = transactionID
         return transactionID
     }
 
@@ -185,8 +201,9 @@ final class UndoCenter {
             throw Problem(reason: L10n.text("「%@」已经被别的文件替换了，没有动它", source.lastPathComponent), isGone: true)
         }
         try FileOps.verifyParent(of: source, expected: parentIdentity)
-        if let existing = FileIdentity.capture(source) {
-            if existing.sameFile(as: identity) { return }
+        // 指向同一 inode 的两个目录项也可能是独立的硬链接。
+        if url.path.utf8.elementsEqual(source.path.utf8) { return }
+        if FileIdentity.capture(source) != nil {
             throw Problem(reason: L10n.text("原位置已经有同名文件「%@」了，没有覆盖", source.lastPathComponent))
         }
         if fromTrash {
@@ -358,6 +375,14 @@ final class UndoCenter {
 
         let result = FileOps.executeRenamePairs(requests)
         let succeeded = result.succeeded.count
+        let restored = result.succeeded.compactMap { requestItems[$0.source.standardizedFileURL.path] }
+        if let requestID = restored.first?.requestID {
+            let paths = restored.map { $0.oldURL.path }
+            DispatchQueue.main.async {
+                NotificationCenter.default.post(name: .srcBatchRenameUndone, object: nil,
+                                                 userInfo: ["requestID": requestID, "paths": paths])
+            }
+        }
         for failure in result.failed {
             let key = failure.source.standardizedFileURL.path
             guard var item = requestItems[key] else { continue }

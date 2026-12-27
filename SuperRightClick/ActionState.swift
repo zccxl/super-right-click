@@ -93,6 +93,9 @@ final class CutState {
               completion: @escaping (Result<Void, Error>) -> Void) {
         queue.async {
             let result = Result {
+                if !files.isEmpty, BatchRenamePlan.hasOverlappingSelection(files.map(\.sourceURL)) {
+                    throw Problem.overlappingFiles
+                }
                 if let expectedID {
                     guard let current = self.snapshot, current.id == expectedID,
                           !self.active.contains(expectedID) else { throw Self.stale }
@@ -174,6 +177,16 @@ struct ActionSelection {
     func matches(_ urls: [URL]) -> Bool {
         failure == nil && files.count == urls.count
             && zip(files, urls).allSatisfy { $0.path.utf8.elementsEqual($1.path.utf8) }
+    }
+}
+
+extension FileSelection {
+    var sourceURL: URL { URL(fileURLWithPath: path, isDirectory: identity.isDirectory) }
+}
+
+extension Problem {
+    static var overlappingFiles: Problem {
+        Problem(reason: L10n.text("同时选中了文件夹和里面的项目。请只选择最外层的文件夹。"))
     }
 }
 

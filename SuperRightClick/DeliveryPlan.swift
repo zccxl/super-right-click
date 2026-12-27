@@ -38,10 +38,13 @@ struct DeliveryPlan {
             base.removeSubrange(marker.lowerBound...)
             number = previous + 1
         }
-        return "\(base)-v\(number).pdf"
+        let suffix = "-v\(number).pdf"
+        while base.utf8.count + suffix.utf8.count > 255 { base.removeLast() }
+        return base + suffix
     }
 
     func export(_ review: DeliveryReview, into folder: URL, parent: FileIdentity,
+                cancellation: DeliveryCancellation = DeliveryCancellation(),
                 progress: (Double) -> Void) throws -> DeliveryExport {
         guard review.canExport else {
             throw Problem(reason: L10n.text("请先处理清单中的缺件或错误，并至少合并一项材料"))
@@ -55,8 +58,46 @@ struct DeliveryPlan {
             return DeliveryInput(url: url, version: version, pages: row.pages)
         }
         let destination = folder.appendingPathComponent(fileName, isDirectory: false)
-        return try DeliveryExporter.export(inputs, to: destination, parentIdentity: parent,
-                                           maxBytes: maxBytes, compress: compress, progress: progress)
+        return try DeliveryExporter.export(
+            inputs, to: destination, parentIdentity: parent, maxBytes: maxBytes, compress: compress,
+            isCancelled: { cancellation.isCancelled },
+            beforePublish: {
+                // 独立附件不在合并输入中，但仍是回执中承诺的必需材料。
+                for row in review.rows where row.item.required && !row.item.included {
+                    guard let url = row.item.url, let approved = row.item.version,
+                          let current = try? FileIdentity.version(of: url),
+                          current.unchangedContent(comparedTo: approved) else {
+                        throw Problem(reason: L10n.text("必需附件「%@」缺失或有变动，请重新检查", row.item.label))
+                    }
+                }
+                try cancellation.beginPublication()
+            }, progress: progress)
+    }
+}
+
+/// 发布前接受取消。取消和最终发布互斥，避免文件已落盘却报告已取消。
+final class DeliveryCancellation {
+    private let lock = NSLock()
+    private var cancelled = false
+    private var publishing = false
+
+    var isCancelled: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return cancelled
+    }
+
+    func cancel() {
+        lock.lock()
+        if !publishing { cancelled = true }
+        lock.unlock()
+    }
+
+    func beginPublication() throws {
+        lock.lock()
+        defer { lock.unlock() }
+        if cancelled { throw Problem(reason: L10n.text("已取消导出")) }
+        publishing = true
     }
 }
 

@@ -1,5 +1,14 @@
 # 更新记录 · Changelog
 
+## 3.2.1 · 开发版 / Unreleased
+
+- 跨卷移动在发布副本前后核对文件，成功后将原件移到源卷废纸篓。检测到并发改动时保留原件，提示核对两处文件。目录复制会复核子项，移动、复制、剪切和移到废纸篓会拦截父子重叠选区。
+- 普通合并和交付清单都会检查不同 PDF 之间的同名表单字段。交付清单支持取消导出，发布前重查必需附件，更新换版、移除和撤销状态。
+- 减少竖拍照片导出的大小与长文档的内存占用。清理照片页的定位、作者和说明信息，改善白底扫描件的页序核验。优化清单换序、快捷面板切换和大批量隐藏操作。
+- 修复批量改名撤销后的统计和硬链接冲突，单独提示设置备份失败。
+
+Cross-volume moves now verify the copy and retain the source in the original volume’s Trash. Changes detected during publication leave the source recoverable. Both PDF workflows check for conflicting form fields. Delivery exports support cancellation, recheck required attachments, remove photo location and author information, and use less memory for long text PDFs. This version also improves keyboard navigation, rename retries and backup reporting.
+
 ## 3.2.0 · 开发版 / Unreleased
 
 - 新增交付清单。通过访达右键、快捷面板 `J` 或菜单栏跨目录收集 PDF 和图片，检查缺件与重复项，按顺序导出。换件时比较页码与大小，另存新版后可撤销本次导出。

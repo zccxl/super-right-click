@@ -60,9 +60,7 @@ enum FileOps {
             }
 
             let result = try staged(in: folder) { temporary in
-                try FileManager.default.copyItem(at: source, to: temporary)
-                // 复制期间源路径仍对外可见，核实后才发布临时副本。
-                try verifyCopySource(source, original: version)
+                try copyVerified(from: source, to: temporary, original: version)
                 let identity = try FileIdentity.read(temporary)
                 let snapshot = try? FileSnapshot(temporary, expected: identity)
                 let destination = try place(temporary)
@@ -75,6 +73,15 @@ enum FileOps {
         }
     }
 
+    /// 文件夹内原地改写文件不会刷新目录时间。复制前记录源树，复制完再核对每个子项。
+    static func copyVerified(from source: URL, to temporary: URL, original: FileIdentity.Version,
+                             copy: (URL, URL) throws -> Void = FileManager.default.copyItem(at:to:)) throws {
+        let tree = original.identity.isDirectory ? try FileSnapshot(source, expected: original.identity) : nil
+        try copy(source, temporary)
+        try verifyCopySource(source, original: original)
+        try tree?.validate(source)
+    }
+
     private static func verifyCopySource(_ source: URL, original: FileIdentity.Version) throws {
         let current = try FileIdentity.version(of: source)
         guard current.unchangedContent(comparedTo: original) else {
@@ -83,34 +90,55 @@ enum FileOps {
         }
     }
 
-    /// 正向移动和精确移回共用。原件隔离、复验成功前不发布副本，失败可安全重试。
+    /// 正向移动和精确移回共用。发布前失败可重试，发布后失败保留两份并报告实际位置。
     static func moveAcrossVolumes(_ source: URL, original: FileIdentity, into folder: URL,
+                                  recycle: (URL) throws -> URL? = UndoCenter.shared.trashHandler,
                                   publish: (URL) throws -> URL) throws -> (url: URL, identity: FileIdentity) {
         let before = try FileSnapshot(source, expected: original, requireRemovable: true)
+        func partialMove(_ destination: URL, _ error: Error) -> Problem {
+            Problem(reason: L10n.text("已复制到「%@」，原件未能完整移除，请核对两处文件（%@）",
+                                      destination.path, Problem(error).reason), isPartialMove: true)
+        }
+        func unverifiedRecovery() -> Problem {
+            Problem(reason: L10n.text("无法核实「%@」的回收位置，请检查废纸篓", source.lastPathComponent))
+        }
         return try staged(in: folder) { temporary in
             try FileManager.default.copyItem(at: source, to: temporary)
-            let identity = try FileIdentity.read(temporary)
+            let copy = try FileSnapshot(temporary, expected: nil)
             try verifyCopySource(source, original: before.root)
-            return try withVerifiedItem(source, expected: original) { isolated in
-                try before.validate(isolated, afterRename: true)
+            let (destination, saved) = try withVerifiedItem(source, expected: original) { isolated in
+                // 隔离改名会改变 ctime。从这里起，同大小、同 mtime 的再次写入也要拦下。
+                guard let isolatedSource = before.relocated(to: isolated) else {
+                    throw Problem(reason: L10n.text("「%@」在复制过程中已变化，请重新选择", source.lastPathComponent))
+                }
+                try isolatedSource.validate(isolated)
                 let destination = try publish(temporary)
                 do {
-                    guard try FileIdentity.read(destination).unchangedContent(comparedTo: identity) else {
-                        throw Problem(reason: L10n.text("目标文件已变化"))
+                    try copy.validate(destination, afterRename: true)
+                    try isolatedSource.validate(isolated)
+                    // 有些编辑器用新文件替换原路径保存。保留这份新文件和被隔离的原件。
+                    guard Item(source, followLinks: false) == .missing else {
+                        throw Problem(reason: L10n.text("「%@」已变化", source.lastPathComponent))
                     }
-                    if original.isDirectory {
-                        try FileManager.default.removeItem(at: isolated)
-                    } else {
-                        try unlinkFile(isolated)
-                    }
+                    // 已打开的句柄在复验后仍可继续写。整件回收保留原 inode，失败则恢复可见原件。
+                    let saved = try recycle(isolated)
+                    guard Item(isolated, followLinks: false) == .missing else { throw unverifiedRecovery() }
+                    return (destination, saved)
                 } catch {
-                    // 目录删除可能已完成一部分。保留已发布副本，禁止剪切板重复提交。
-                    throw Problem(reason: L10n.text("已复制到「%@」，原件未能完整移除，请核对两处文件（%@）",
-                                                   destination.path, Problem(error).reason),
-                                  isPartialMove: true)
+                    throw partialMove(destination, error)
                 }
-                return (destination, identity)
             }
+            // 回收本身也有耗时。发现这期间的保存就从实际回收位置恢复，绝不取回同名替换件。
+            guard let saved else { throw partialMove(destination, unverifiedRecovery()) }
+            do {
+                try before.validate(saved, afterRename: true)
+            } catch {
+                guard FileIdentity.capture(saved)?.sameFile(as: original) == true else {
+                    throw partialMove(destination, unverifiedRecovery())
+                }
+                throw recover(partialMove(destination, error), from: saved, to: source, expected: original)
+            }
+            return (destination, copy.identity)
         }
     }
 
@@ -250,17 +278,21 @@ enum FileOps {
             }
             return try operation(isolated)
         } catch {
-            let recovery = restoreOrRecover(from: isolated, to: url)
-            var problem = Problem(error)
-            problem.recoveryURL = recovery.url
-            if let failure = recovery.problem {
-                problem.reason = L10n.text("%@，请检查「%@」%@", problem.reason, (recovery.url ?? isolated).path, failure.reason)
-                if recovery.url == nil, FileIdentity.capture(isolated)?.sameFile(as: expected) == true {
-                    problem.recoveryURL = isolated
-                }
-            }
-            throw problem
+            throw recover(Problem(error), from: isolated, to: url, expected: expected)
         }
+    }
+
+    private static func recover(_ failure: Problem, from current: URL, to source: URL, expected: FileIdentity) -> Problem {
+        let recovery = restoreOrRecover(from: current, to: source)
+        var problem = failure
+        problem.recoveryURL = recovery.url
+        if let error = recovery.problem {
+            problem.reason = L10n.text("%@，请检查「%@」%@", problem.reason, (recovery.url ?? current).path, error.reason)
+            if recovery.url == nil, FileIdentity.capture(current)?.sameFile(as: expected) == true {
+                problem.recoveryURL = current
+            }
+        }
+        return problem
     }
 
     static func removeForever(_ url: URL, expected: FileIdentity) throws {
@@ -416,13 +448,6 @@ enum FileOps {
                 throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
             }
         } else if renamex_np(source.path, destination.path, UInt32(RENAME_EXCL)) != 0 {
-            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
-        }
-    }
-
-    /// 仅大小写/Unicode 规范化不同的改名：目标在磁盘上就是同一个文件，用 rename 即可。
-    static func renameSameFile(from source: URL, to destination: URL) throws {
-        if rename(source.path, destination.path) != 0 {
             throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
         }
     }
@@ -652,14 +677,11 @@ enum FileOps {
                 guard try FileIdentity.read(current).sameFile(as: identity) else {
                     throw Problem(reason: L10n.text("「%@」在改名过程中被替换了", request.source.lastPathComponent), isGone: true)
                 }
-                if Item(target, followLinks: false) != .missing {
-                    if let targetIdentity = FileIdentity.capture(target), targetIdentity.sameFile(as: identity) {
-                        try renameSameFile(from: current, to: target)
-                    } else {
-                        throw Problem(reason: L10n.text("那里已经有同名的文件「%@」了，没有覆盖", target.lastPathComponent))
-                    }
-                } else {
+                // 交给文件系统区分同一目录项的大小写变化与另一条硬链接。普通 rename 对后者会空操作并报成功。
+                do {
                     try moveExclusive(from: current, to: target)
+                } catch where Problem.isNameTaken(error) {
+                    throw Problem(reason: L10n.text("那里已经有同名的文件「%@」了，没有覆盖", target.lastPathComponent))
                 }
                 committed.append((request, target, identity))
             } catch {
@@ -743,25 +765,13 @@ enum FileOps {
     /// 回滚时把文件放回原名；原名被外部文件占用时退到同目录可见的编号名，绝不留在隐藏临时名。
     private static func restoreOrRecover(from current: URL, to desired: URL) -> (url: URL?, problem: Problem?) {
         guard Item(current, followLinks: false) != .missing else { return (nil, Problem.gone) }
-        if Item(desired, followLinks: false) == .missing {
-            do {
-                try moveExclusive(from: current, to: desired)
-                return (desired, nil)
-            } catch where Problem.isNameTaken(error) {
-                // 检查后原名才被占用，继续尝试同目录的可见编号名。
-            } catch {
-                return (nil, Problem(error))
-            }
-        }
-        if let currentIdentity = FileIdentity.capture(current),
-           let desiredIdentity = FileIdentity.capture(desired),
-           currentIdentity.sameFile(as: desiredIdentity) {
-            do {
-                try renameSameFile(from: current, to: desired)
-                return (desired, nil)
-            } catch {
-                return (nil, Problem(error))
-            }
+        do {
+            try moveExclusive(from: current, to: desired)
+            return (desired, nil)
+        } catch where Problem.isNameTaken(error) {
+            // 原名被占用（包括指向同一 inode 的硬链接），继续尝试同目录的可见编号名。
+        } catch {
+            return (nil, Problem(error))
         }
         let folder = desired.deletingLastPathComponent()
         let split = splitName(desired)

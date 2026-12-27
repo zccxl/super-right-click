@@ -41,6 +41,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             forName: .srcConfigDidChange, object: nil, queue: .main
         ) { _ in
             HotKeyCenter.shared.reloadFromConfig()
+            ActionServer.shared.refreshMenuFolders()
             StatusBarController.shared.refreshIcon()
         }
 

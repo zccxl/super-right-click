@@ -153,6 +153,13 @@ extension TestCore {
         let result = FileOps.executeBatchRename(plan, selection: first.files)
         finishRename(result, request: first, session: &session)
         try checkEqual(session.completedDestinations.count, 2)
+        var undone = session
+        undone.didUndo(requestID: "other", paths: [urls[0].path])
+        try checkEqual(undone.completedDestinations.count, 2, "只处理本窗口的撤销")
+        undone.didUndo(requestID: first.requestID, paths: [urls[0].path])
+        try checkEqual(undone.completedDestinations.count, 1, "撤销后更新累计数量")
+        try checkEqual(undone.request(files: files, rules: rules).files, [files[1], files[3]],
+                       "只重试失败项，保留已主动撤销的文件")
         try checkEqual(session.plan.items.map(\.newName), ["b_02.txt", "d_04.txt"])
 
         var edited = rules

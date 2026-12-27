@@ -21,6 +21,14 @@ extension TestCore {
         let target = dir.appendingPathComponent("target", isDirectory: true)
         try FileManager.default.createDirectory(at: target, withIntermediateDirectories: false)
         let expected = try FileIdentity.read(target)
+        let observed = FolderProbe.Status.Identity(volume: expected.volume, inode: expected.inode,
+                                                   birthSec: Int(expected.birthSec), birthNsec: Int(expected.birthNsec))
+        let sync = ChannelResponse(op: .sync, folderStatus: [target.path: .init(identity: observed)])
+        let response = try JSONDecoder().decode(ChannelResponse.self, from: JSONEncoder().encode(sync))
+        let request = ChannelRequest(op: .action, kind: .copyTo, payload: target.path,
+                                     selectionID: "a", confirmedFolder: response.folderStatus?[target.path]?.identity)
+        let decoded = try JSONDecoder().decode(ChannelRequest.self, from: JSONEncoder().encode(request))
+        try check(decoded.confirmedFolder?.matches(expected) == true, "扩展保留已显示的目录身份")
         try FileManager.default.moveItem(at: target, to: dir.appendingPathComponent("original"))
         try FileManager.default.createDirectory(at: target, withIntermediateDirectories: false)
         for mode in [FileOps.Mode.copy, .move] {
@@ -28,6 +36,7 @@ extension TestCore {
                 throw Problem(reason: "误用被替换的目标目录")
             }
         }
+        try check(try !observed.matches(FileIdentity.read(target)), "目录重建后拒绝旧动作")
         try check(try FileManager.default.contentsOfDirectory(atPath: target.path).isEmpty, "替代目录应为空")
         let large = CutIndex(id: "large", paths: (0..<20000).map { "/source/\($0)" })
         try checkEqual(large.summary(for: "/source").movable, 0)
@@ -84,6 +93,14 @@ extension TestCore {
         }
         try save(files)
         let first = try unwrap(state.snapshot?.id, "首个批次")
+        let parent = try unwrap(FileSelection(files[0].sourceURL.deletingLastPathComponent()), "父目录")
+        for overlap in [[parent, files[0]], [files[0], parent]] {
+            do {
+                try save(overlap)
+                throw TestError(message: "剪切接受了父子重叠选区")
+            } catch is Problem {}
+            try checkEqual(state.snapshot?.id, first, "无效选区不覆盖原剪切记录")
+        }
         let active = try unwrap(try claim(first), "取得剪切批次")
         try check(try claim(first) == nil, "并发粘贴只能领取一次")
         try save([files[0]])

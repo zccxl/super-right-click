@@ -6,6 +6,7 @@ final class DeliveryController {
 
     private var state = DeliveryViewState()
     private var previousReceipt: DeliveryReceipt?
+    private var exporting: DeliveryCancellation?
     private var waiting: [DeliveryItem] = []
     private lazy var window = DeliveryWindow { [weak self] action in self?.handle(action) }
 
@@ -41,7 +42,10 @@ final class DeliveryController {
     }
 
     private func handle(_ action: DeliveryAction) {
-        guard !state.busy else { return }
+        if state.busy {
+            if case .cancelExport = action { exporting?.cancel() }
+            return
+        }
         var items = state.review.items
         switch action {
         case .append(let urls):
@@ -95,6 +99,8 @@ final class DeliveryController {
             return export(to: folder)
         case .undo:
             return undo()
+        case .cancelExport:
+            break
         }
         check(items)
     }
@@ -102,12 +108,17 @@ final class DeliveryController {
     private func check(_ existing: [DeliveryItem], priorError: String? = nil) {
         let items = existing + waiting
         waiting.removeAll()
-        let previous = state.receipt?.review
+        let baseline = state.receipt
         begin(L10n.text("正在检查材料…"))
         DispatchQueue.global(qos: .userInitiated).async {
-            let review = DeliveryInspector.inspect(items, previous: previous)
+            let review = DeliveryInspector.inspect(items, previous: baseline?.review)
             DispatchQueue.main.async {
-                self.state.review = review
+                // 其他入口可以在检查期间撤销上次导出，此时才需要重新计算差异。
+                if baseline?.url == self.state.receipt?.url {
+                    self.state.review = review
+                } else {
+                    self.state.review = DeliveryInspector.compare(review, previous: self.state.receipt?.review)
+                }
                 self.finish(priorError ?? "", isError: priorError != nil)
             }
         }
@@ -116,15 +127,26 @@ final class DeliveryController {
     private func export(to folder: URL) {
         do {
             let plan = try DeliveryPlan(state)
+            let cancellation = DeliveryCancellation()
+            exporting = cancellation
+            state.exportProgress = 0
             begin(L10n.text("正在核对并导出交付清单"))
-            ActionServer.shared.exportDelivery(state, plan: plan, into: folder) { review, result in
-                self.state.review = review
+            ActionServer.shared.exportDelivery(state, plan: plan, into: folder, cancellation: cancellation,
+                onProgress: { [weak self] progress in
+                    guard let self, self.exporting === cancellation else { return }
+                    self.state.exportProgress = progress
+                    self.window.updateExportProgress(progress)
+                }) { review, result in
+                self.exporting = nil
+                self.state.exportProgress = nil
                 switch result {
                 case .failure(let problem):
-                    self.finish(problem.reason, isError: true)
+                    self.state.review = DeliveryInspector.compare(review, previous: self.state.receipt?.review)
+                    self.finish(problem.reason, isError: !cancellation.isCancelled)
                 case .success(let receipt):
                     self.previousReceipt = self.state.receipt
                     self.state.receipt = receipt
+                    self.state.review = DeliveryInspector.compare(review, previous: receipt.review)
                     self.state.fileName = plan.nextFileName
                     self.finish(self.resultMessage(receipt))
                 }
@@ -144,9 +166,10 @@ final class DeliveryController {
     }
 
     private func undo() {
-        guard let id = state.receipt?.undoID, state.canUndo else { return }
+        guard let id = state.receipt?.undoID, state.canUndo,
+              let token = UndoCenter.shared.retryToken(for: id) else { return render() }
         begin(L10n.text("正在撤销"))
-        ActionServer.shared.performUndo(expectedID: id) { result in
+        ActionServer.shared.performUndo(expectedID: token) { result in
             switch result {
             case .success(let message): self.finish(message)
             case .failure(let problem): self.finish(problem.reason, isError: true)
@@ -160,6 +183,7 @@ final class DeliveryController {
         let removed = state.receipt?.url.lastPathComponent
         state.receipt = previousReceipt
         previousReceipt = nil
+        state.review = DeliveryInspector.compare(state.review, previous: state.receipt?.review)
         if let removed { state.fileName = removed }
         if !state.busy { finish(L10n.text("已撤销本次导出")) }
     }
@@ -171,7 +195,7 @@ final class DeliveryController {
 
     private var canUndo: Bool {
         guard let id = state.receipt?.undoID else { return false }
-        return UndoCenter.shared.current?.id == id
+        return UndoCenter.shared.retryToken(for: id) != nil
     }
 
     private func begin(_ message: String) {

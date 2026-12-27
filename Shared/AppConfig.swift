@@ -74,9 +74,9 @@ struct FolderItem: Codable, Identifiable, Equatable {
 
 /// 在后台查询目录是否可用。断开的网络磁盘会让查询卡住很久，界面只读上次结果，不在主线程等。
 final class FolderProbe {
-    struct Status: Equatable {
+    struct Status: Equatable, Codable {
         /// 确认「还是同一个文件夹」：路径相同但删掉重建过，编号就会变
-        struct Identity: Equatable {
+        struct Identity: Equatable, Codable {
             let volume: dev_t
             let inode: ino_t
             let birthSec: Int
@@ -111,11 +111,13 @@ final class FolderProbe {
 
     /// 每查完一个目录就在主线程回调一次。同一路径正在查时直接等那次的结果，
     /// 同一个磁盘上的目录依次查，卡住的磁盘最多占一个线程，也不耽误其他磁盘。
-    func refresh(_ paths: [String], report: @escaping Report) {
+    func refresh(_ paths: [String], report: Report? = nil) {
         lock.lock()
         let fresh = Set(paths).filter { path in
-            waiting[path, default: []].append(report)
-            return waiting[path]?.count == 1
+            let start = waiting[path] == nil
+            if start { waiting[path] = [] }
+            if let report { waiting[path]?.append(report) }
+            return start
         }
         lock.unlock()
         for group in Dictionary(grouping: fresh, by: Self.volumeName).values {
@@ -130,7 +132,9 @@ final class FolderProbe {
         known[path] = status
         let reports = waiting.removeValue(forKey: path) ?? []
         lock.unlock()
-        DispatchQueue.main.async { reports.forEach { $0(path, status) } }
+        if !reports.isEmpty {
+            DispatchQueue.main.async { reports.forEach { $0(path, status) } }
+        }
     }
 
     private static func volumeName(_ path: String) -> String {

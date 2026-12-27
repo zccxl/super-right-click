@@ -77,12 +77,14 @@ Copy a few files into an empty folder. Select the copies and press `⌥R`, then 
 
 **One undo record is kept in memory until the app quits.** File identity and change checks can prevent undo when a file has been replaced, edited or moved into a conflicting location. Permanent deletion is irreversible.
 
-### Try the 3.2.0 Delivery Checklist from source
+### Try the 3.2.1 Delivery Checklist from source
 
 1. Select PDFs or still images in Finder. Choose **Add to Delivery Checklist** or press `⌥R`, then `J`. Add more files from other folders. Reopen the window from the menu bar or by right-clicking an empty area in Finder.
 2. Use **Add Requirement** for missing documents. Attach files, adjust the order and check page ranges, duplicates and source folders. Deselect **Include in PDF** to keep a signed original separate.
 3. Enter a file name and a size limit. The default is 5 MB. Leave the limit blank for unrestricted size. The app checks the actual size of a temporary PDF. If needed and enabled, compression targets image pages and preserves PDF text. If the result still exceeds the limit, the app shows the excess.
 4. Select a document and choose **Replace** to review page and size changes. Save the next version under a new name or in another folder. Undoing the export moves that version to the Trash.
+
+You can cancel an export in progress. Keep PDFs with conflicting form fields separate to preserve their values. Photo pages strip location, author and description metadata. HEIC photos are converted to high-quality JPEGs. Source PDF pages may still contain metadata and annotations.
 
 One checklist stays in memory until the app quits. Choose **More → Reset Files, Keep Requirements** to reuse your list. The system clipboard stays available.
 

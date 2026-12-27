@@ -58,15 +58,18 @@ final class DeliveryWindow: NSObject, NSWindowDelegate, NSTableViewDataSource, N
     private let exportCard = DeliveryCardView()
     private let exportTitle = NSTextField(labelWithString: L10n.text("提交前检查与导出"))
     private let pagesMetric = DeliveryMetricTile(title: L10n.text("预计页数"))
-    private let bytesMetric = DeliveryMetricTile(title: L10n.text("原件总计"))
+    private let bytesMetric = DeliveryMetricTile(title: L10n.text("合并源文件合计"))
     private let fileNameCaption = NSTextField(labelWithString: L10n.text("目标文件名"))
     private let fileNameField = NSTextField(string: "")
     private let limitCaption = NSTextField(labelWithString: L10n.text("大小上限 (MB)"))
     private let limitField = NSTextField(string: "")
     private let limitHint = NSTextField(labelWithString: L10n.text("留空表示不限体积"))
-    private let compressCheckbox = NSButton(checkboxWithTitle: L10n.text("仅超限时压缩图片"), target: nil, action: nil)
+    private let compressCheckbox = NSButton(checkboxWithTitle: L10n.text("超限时进一步压缩图片"), target: nil, action: nil)
     private let exportButton: PrismButton
     private let busySpinner = NSProgressIndicator()
+    private let exportProgressBar = NSProgressIndicator()
+    private let exportPercent = NSTextField(labelWithString: "")
+    private let cancelExportButton = PrismButton(title: L10n.text("取消导出"), style: .neutral)
     private let feedbackLabel = NSTextField(wrappingLabelWithString: "")
 
     private let receiptCard = DeliveryCardView()
@@ -74,6 +77,7 @@ final class DeliveryWindow: NSObject, NSWindowDelegate, NSTableViewDataSource, N
     private let receiptNameLabel = NSTextField(labelWithString: "")
     private let receiptMetaLabel = NSTextField(wrappingLabelWithString: "")
     private let receiptDiffLabel = NSTextField(wrappingLabelWithString: "")
+    private let removedItemsLabel = NSTextField(wrappingLabelWithString: "")
     private let revealReceiptButton: PrismButton
     private let undoButton: PrismButton
 
@@ -85,6 +89,7 @@ final class DeliveryWindow: NSObject, NSWindowDelegate, NSTableViewDataSource, N
     private var limitDirty = false
     private var isUpdatingUI = false
     private var pendingSelectAddedIDs: Set<UUID>?
+    private var moveTarget: (id: UUID, index: Int)?
 
     init(onAction: @escaping (DeliveryAction) -> Void) {
         self.onAction = onAction
@@ -128,15 +133,14 @@ final class DeliveryWindow: NSObject, NSWindowDelegate, NSTableViewDataSource, N
     func render(_ nextState: DeliveryViewState) {
         let wasBusy = state.busy
         let previousRows = state.review.rows
-        let previousIndex = selectedItemID.flatMap { id in
-            previousRows.firstIndex(where: { $0.item.id == id })
-        }
+        let previousIndex = selectedRowIndex
         state = nextState
 
         isUpdatingUI = true
         resolveSelection(previousIndex: previousIndex)
         updateHeader()
         updateListOrEmpty()
+        updateTable(from: previousRows, previousIndex: previousIndex)
         updateSelectedInspector()
         updateExportPanel()
         updateReceiptPanel()
@@ -146,6 +150,7 @@ final class DeliveryWindow: NSObject, NSWindowDelegate, NSTableViewDataSource, N
         // 外部 busy 结束（如从访达直接追加新件完成）后，自动提交此前因禁用输入而挂起的编辑内容。
         if wasBusy, !state.busy {
             commitDetachedDirtyEdits()
+            continueMove(previousIndex: previousIndex)
         }
     }
 
@@ -353,6 +358,7 @@ final class DeliveryWindow: NSObject, NSWindowDelegate, NSTableViewDataSource, N
         tableView.headerView = nil
         tableView.backgroundColor = .clear
         tableView.usesAutomaticRowHeights = true
+        tableView.rowHeight = 50
         tableView.intercellSpacing = NSSize(width: 0, height: 4)
         tableView.selectionHighlightStyle = .regular
         tableView.allowsEmptySelection = false
@@ -534,7 +540,16 @@ final class DeliveryWindow: NSObject, NSWindowDelegate, NSTableViewDataSource, N
         busySpinner.isHidden = true
         busySpinner.translatesAutoresizingMaskIntoConstraints = false
 
-        let exportRow = NSStackView(views: [exportButton, busySpinner])
+        exportProgressBar.style = .bar
+        exportProgressBar.isIndeterminate = false
+        exportProgressBar.minValue = 0
+        exportProgressBar.maxValue = 1
+        exportProgressBar.setContentHuggingPriority(.init(1), for: .horizontal)
+        exportPercent.font = PrismStyle.roundedFont(size: 12, weight: .medium)
+        exportPercent.setContentHuggingPriority(.required, for: .horizontal)
+        cancelExportButton.setContentHuggingPriority(.required, for: .horizontal)
+
+        let exportRow = NSStackView(views: [exportButton, busySpinner, exportProgressBar, exportPercent, cancelExportButton])
         exportRow.orientation = .horizontal
         exportRow.alignment = .centerY
         exportRow.spacing = 8
@@ -591,12 +606,14 @@ final class DeliveryWindow: NSObject, NSWindowDelegate, NSTableViewDataSource, N
         receiptDiffLabel.font = .systemFont(ofSize: 11.5, weight: .medium)
         receiptDiffLabel.maximumNumberOfLines = 2
         receiptDiffLabel.preferredMaxLayoutWidth = 272
+        removedItemsLabel.font = .systemFont(ofSize: 11.5)
+        removedItemsLabel.preferredMaxLayoutWidth = 272
 
         let buttons = NSStackView(views: [revealReceiptButton, undoButton])
         buttons.orientation = .horizontal
         buttons.spacing = 8
 
-        let stack = NSStackView(views: [receiptHeader, receiptNameLabel, receiptMetaLabel, receiptDiffLabel, buttons])
+        let stack = NSStackView(views: [receiptHeader, receiptNameLabel, receiptMetaLabel, receiptDiffLabel, buttons, removedItemsLabel])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 6
@@ -608,6 +625,7 @@ final class DeliveryWindow: NSObject, NSWindowDelegate, NSTableViewDataSource, N
             receiptNameLabel.widthAnchor.constraint(equalTo: stack.widthAnchor),
             receiptMetaLabel.widthAnchor.constraint(equalTo: stack.widthAnchor),
             receiptDiffLabel.widthAnchor.constraint(equalTo: stack.widthAnchor),
+            removedItemsLabel.widthAnchor.constraint(equalTo: stack.widthAnchor),
             stack.topAnchor.constraint(equalTo: receiptCard.topAnchor, constant: 13),
             stack.bottomAnchor.constraint(equalTo: receiptCard.bottomAnchor, constant: -13),
             stack.leadingAnchor.constraint(equalTo: receiptCard.leadingAnchor, constant: 13),
@@ -672,6 +690,8 @@ final class DeliveryWindow: NSObject, NSWindowDelegate, NSTableViewDataSource, N
         compressCheckbox.action = #selector(compressToggled)
         exportButton.target = self
         exportButton.action = #selector(exportTapped)
+        cancelExportButton.target = self
+        cancelExportButton.action = #selector(cancelExportTapped)
         revealReceiptButton.target = self
         revealReceiptButton.action = #selector(revealReceiptTapped)
         undoButton.target = self
@@ -682,7 +702,8 @@ final class DeliveryWindow: NSObject, NSWindowDelegate, NSTableViewDataSource, N
 
     private func resolveSelection(previousIndex: Int?) {
         let rows = state.review.rows
-        if let pending = pendingSelectAddedIDs {
+        // 开始检查时仍是旧清单，等结果返回后再找新加入的材料。
+        if !state.busy, let pending = pendingSelectAddedIDs {
             pendingSelectAddedIDs = nil
             if let added = rows.last(where: { !pending.contains($0.item.id) }) {
                 selectedItemID = added.item.id
@@ -740,14 +761,73 @@ final class DeliveryWindow: NSObject, NSWindowDelegate, NSTableViewDataSource, N
                                      foreground: PrismStyle.muted(dark: dark),
                                      background: PrismStyle.wash(dark: dark))
         }
+    }
 
-        tableView.reloadData()
-        if let id = selectedItemID, let idx = state.review.rows.firstIndex(where: { $0.item.id == id }) {
-            if tableView.selectedRow != idx {
-                tableView.selectRowIndexes(IndexSet(integer: idx), byExtendingSelection: false)
+    private func updateTable(from previous: [DeliveryRow], previousIndex: Int?) {
+        let rows = state.review.rows
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0
+            if previous.isEmpty || rows.isEmpty {
+                if previous.count != rows.count { tableView.reloadData() }
+            } else {
+                if !rows.elementsEqual(previous, by: { $0.item.id == $1.item.id }) {
+                    updateRowOrder(from: previous.map(\.item.id), to: rows.map(\.item.id))
+                }
+                refreshVisibleRows(previous: previous)
             }
-        } else {
-            tableView.deselectAll(nil)
+
+            guard let index = selectedRowIndex else { return }
+            let previousID = previousIndex.map { previous[$0].item.id }
+            let needsSelection = tableView.selectedRow != index
+            if needsSelection {
+                tableView.selectRowIndexes(IndexSet(integer: index), byExtendingSelection: false)
+            }
+            if needsSelection || previousIndex != index || previousID != selectedItemID {
+                tableView.scrollRowToVisible(index)
+                // 远处的行先按估计高度滚动。完成布局后，按实际行高校正被裁切的边缘。
+                tableView.layoutSubtreeIfNeeded()
+                if !tableView.visibleRect.contains(tableView.rect(ofRow: index)) {
+                    tableView.scrollRowToVisible(index)
+                }
+            }
+        }
+    }
+
+    private func updateRowOrder(from oldIDs: [UUID], to newIDs: [UUID]) {
+        var removed = IndexSet()
+        var inserted = IndexSet()
+        for change in newIDs.difference(from: oldIDs) {
+            switch change {
+            case .remove(let index, _, _): removed.insert(index)
+            case .insert(let index, _, _): inserted.insert(index)
+            }
+        }
+        if removed.count == oldIDs.count {
+            tableView.reloadData()
+            return
+        }
+        if removed.count == 1, inserted.count == 1,
+           let from = removed.first, let to = inserted.first, oldIDs[from] == newIDs[to] {
+            tableView.moveRow(at: from, to: to)
+            return
+        }
+        tableView.beginUpdates()
+        if !removed.isEmpty { tableView.removeRows(at: removed, withAnimation: []) }
+        if !inserted.isEmpty { tableView.insertRows(at: inserted, withAnimation: []) }
+        tableView.endUpdates()
+    }
+
+    // 移动后的行会沿用原视图，序号、页码和核对提示都可能改变。离屏行在复用时读取最新数据。
+    private func refreshVisibleRows(previous: [DeliveryRow] = []) {
+        let rows = state.review.rows
+        let dark = PrismStyle.isDark(rootView.effectiveAppearance)
+        tableView.enumerateAvailableRowViews { rowView, index in
+            guard rows.indices.contains(index),
+                  let cell = rowView.view(atColumn: 0) as? DeliveryRowCellView else { return }
+            if previous.indices.contains(index), DeliveryRowCellView.sameContent(previous[index], rows[index]) {
+                return
+            }
+            cell.configure(row: rows[index], index: index, dark: dark)
         }
     }
 
@@ -781,6 +861,14 @@ final class DeliveryWindow: NSObject, NSWindowDelegate, NSTableViewDataSource, N
         count == 1 ? L10n.text("1 页") : L10n.text("%@ 页", count)
     }
 
+    /// 导出进度不会改变清单内容或选区，避免逐帧重新比较整张表。
+    func updateExportProgress(_ progress: Double) {
+        let fraction = min(max(progress, 0), 1)
+        state.exportProgress = fraction
+        exportProgressBar.doubleValue = fraction
+        exportPercent.stringValue = "\(Int((fraction * 100).rounded()))%"
+    }
+
     private func updateExportPanel() {
         pagesMetric.setValue(Self.pagesText(state.review.pageCount))
         let bytesText = state.review.totalBytes > 0
@@ -799,8 +887,18 @@ final class DeliveryWindow: NSObject, NSWindowDelegate, NSTableViewDataSource, N
         exportButton.title = state.busy ? L10n.text("正在处理…") : L10n.text("选择目录并导出…")
         exportButton.updateAppearance()
 
-        busySpinner.isHidden = !state.busy
-        if state.busy {
+        let exporting = state.exportProgress != nil
+        exportButton.isHidden = exporting
+        exportProgressBar.isHidden = !exporting
+        exportPercent.isHidden = !exporting
+        cancelExportButton.isHidden = !exporting
+        if let progress = state.exportProgress {
+            updateExportProgress(progress)
+        } else {
+            cancelExportButton.isEnabled = true
+        }
+        busySpinner.isHidden = !state.busy || exporting
+        if !busySpinner.isHidden {
             busySpinner.startAnimation(nil)
         } else {
             busySpinner.stopAnimation(nil)
@@ -826,19 +924,29 @@ final class DeliveryWindow: NSObject, NSWindowDelegate, NSTableViewDataSource, N
             receiptNameLabel.stringValue = receipt.url.lastPathComponent
             receiptNameLabel.toolTip = receipt.url.path
             let size = ByteCountFormatter.string(fromByteCount: receipt.bytes, countStyle: .file)
-            let mode = receipt.compressed ? L10n.text("已压缩图片") : L10n.text("未压缩图片")
+            let mode = receipt.compressed ? L10n.text("已压缩图片") : L10n.text("未额外压缩")
             receiptMetaLabel.stringValue = "\(Self.pagesText(receipt.pageCount)) · \(size) · \(mode)"
 
-            let diffCount = state.review.rows.filter { $0.change != nil }.count
+            let removed = state.review.removedItems
+            let diffCount = state.review.rows.filter { $0.change != nil }.count + removed.count
             receiptDiffLabel.isHidden = diffCount == 0
             if diffCount > 0 {
                 receiptDiffLabel.stringValue = L10n.text("当前有 %@ 项换版变动", diffCount)
             }
+            removedItemsLabel.isHidden = removed.isEmpty
+            removedItemsLabel.stringValue = removed.map { row in
+                let name = row.item.label.isEmpty ? L10n.text("未命名") : row.item.label
+                let text = L10n.text("已移除「%@」", name)
+                guard let range = row.range else { return text }
+                let pages = range.count == 1 ? "\(range.lowerBound)" : "\(range.lowerBound)–\(range.upperBound)"
+                return text + " · " + L10n.text("原第 %@ 页", pages)
+            }.joined(separator: "\n")
             undoButton.title = L10n.text("撤销")
         } else {
             receiptNameLabel.isHidden = true
             receiptMetaLabel.isHidden = true
             receiptDiffLabel.isHidden = true
+            removedItemsLabel.isHidden = true
             revealReceiptButton.isHidden = true
             undoButton.title = L10n.text("撤销上次导出")
         }
@@ -855,9 +963,10 @@ final class DeliveryWindow: NSObject, NSWindowDelegate, NSTableViewDataSource, N
         addFilesButton.isEnabled = !busy
         addReqButton.isEnabled = !busy
         checkButton.isEnabled = !busy && hasRows
-        moreButton.isEnabled = !busy && hasRows
+        let canClear = !busy && (hasRows || state.receipt != nil)
+        moreButton.isEnabled = canClear
         resetFilesMenuItem.isEnabled = !busy && state.review.rows.contains(where: { $0.item.url != nil })
-        clearMenuItem.isEnabled = !busy && hasRows
+        clearMenuItem.isEnabled = canClear
 
         emptyAddFilesButton.isEnabled = !busy
         emptyAddReqButton.isEnabled = !busy
@@ -891,7 +1000,7 @@ final class DeliveryWindow: NSObject, NSWindowDelegate, NSTableViewDataSource, N
             addFilesButton, addReqButton, checkButton, moreButton,
             emptyAddFilesButton, emptyAddReqButton,
             replaceButton, revealItemButton, removeButton,
-            exportButton, revealReceiptButton, undoButton,
+            exportButton, cancelExportButton, revealReceiptButton, undoButton,
         ] {
             button.alphaValue = button.isEnabled ? 1.0 : 0.55
             button.updateAppearance()
@@ -918,12 +1027,14 @@ final class DeliveryWindow: NSObject, NSWindowDelegate, NSTableViewDataSource, N
         fileNameCaption.textColor = PrismStyle.muted(dark: dark)
         limitCaption.textColor = PrismStyle.muted(dark: dark)
         limitHint.textColor = PrismStyle.dim(dark: dark)
+        exportPercent.textColor = PrismStyle.ink(dark: dark)
         feedbackLabel.textColor = state.isError ? PrismStyle.warn(dark: dark) : PrismStyle.muted(dark: dark)
 
         receiptHeader.textColor = PrismStyle.ink(dark: dark)
         receiptNameLabel.textColor = PrismStyle.ink(dark: dark)
         receiptMetaLabel.textColor = PrismStyle.muted(dark: dark)
         receiptDiffLabel.textColor = PrismStyle.cyan(dark: dark)
+        removedItemsLabel.textColor = PrismStyle.muted(dark: dark)
 
         for card in [emptyCard, tableCard, inspectorCard, exportCard, receiptCard] {
             card.applyTheme(dark: dark)
@@ -931,6 +1042,7 @@ final class DeliveryWindow: NSObject, NSWindowDelegate, NSTableViewDataSource, N
         pagesMetric.applyTheme(dark: dark)
         bytesMetric.applyTheme(dark: dark)
         updateListOrEmpty()
+        refreshVisibleRows()
         applyBusyAndEnabledStates()
     }
 
@@ -1038,6 +1150,7 @@ final class DeliveryWindow: NSObject, NSWindowDelegate, NSTableViewDataSource, N
     }
 
     func windowWillClose(_ notification: Notification) {
+        moveTarget = nil
         endTextEditingAndCommit()
     }
 
@@ -1180,11 +1293,29 @@ final class DeliveryWindow: NSObject, NSWindowDelegate, NSTableViewDataSource, N
     }
 
     private func handleMoveOffset(_ offset: Int) {
-        guard !state.busy, let idx = selectedRowIndex, let id = selectedItemID else { return }
+        // 只在本次换序的后台检查期间合并连按，其他忙碌状态不接受换序。
+        if state.busy {
+            guard state.exportProgress == nil, let target = moveTarget, target.id == selectedItemID,
+                  state.review.rows.indices.contains(target.index + offset) else { return }
+            moveTarget = (target.id, target.index + offset)
+            return
+        }
+        guard let idx = selectedRowIndex, let id = selectedItemID else { return }
         let target = idx + offset
         guard state.review.rows.indices.contains(target) else { return }
         commitPendingEdits()
+        moveTarget = (id, target)
         onAction(.move(id, offset))
+    }
+
+    private func continueMove(previousIndex: Int?) {
+        guard let target = moveTarget else { return }
+        guard !state.isError, target.id == selectedItemID, let index = selectedRowIndex,
+              index != previousIndex, index != target.index, state.review.rows.indices.contains(target.index) else {
+            moveTarget = nil
+            return
+        }
+        onAction(.move(target.id, target.index > index ? 1 : -1))
     }
 
     @objc private func revealItemTapped() {
@@ -1240,6 +1371,13 @@ final class DeliveryWindow: NSObject, NSWindowDelegate, NSTableViewDataSource, N
             }
             self.onAction(.export(folder))
         }
+    }
+
+    @objc private func cancelExportTapped() {
+        guard state.exportProgress != nil, cancelExportButton.isEnabled else { return }
+        cancelExportButton.isEnabled = false
+        cancelExportButton.updateAppearance()
+        onAction(.cancelExport)
     }
 
     @objc private func revealReceiptTapped() {
@@ -1470,10 +1608,13 @@ private final class DeliveryRowCellView: NSTableCellView {
         super.init(frame: frameRect)
         identifier = Self.reuseID
 
+        let orderWidth: CGFloat = 26
         orderLabel.font = PrismStyle.roundedFont(size: 12, weight: .semibold)
         orderLabel.alignment = .center
         orderLabel.translatesAutoresizingMaskIntoConstraints = false
-        orderLabel.widthAnchor.constraint(equalToConstant: 20).isActive = true
+        orderLabel.setContentHuggingPriority(.defaultHigh, for: .horizontal)
+        orderLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+        orderLabel.widthAnchor.constraint(greaterThanOrEqualToConstant: orderWidth).isActive = true
 
         nameLabel.font = .systemFont(ofSize: 13, weight: .semibold)
         nameLabel.lineBreakMode = .byTruncatingTail
@@ -1499,23 +1640,28 @@ private final class DeliveryRowCellView: NSTableCellView {
         sourceLabel.lineBreakMode = .byTruncatingMiddle
         sourceLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
+        let detailInsets = NSEdgeInsets(top: 0, left: orderWidth + topRow.spacing, bottom: 0, right: 0)
         let sourceRow = NSStackView(views: [fileIcon, sourceLabel])
         sourceRow.orientation = .horizontal
         sourceRow.alignment = .centerY
         sourceRow.spacing = 5
-        sourceRow.edgeInsets = NSEdgeInsets(top: 0, left: 26, bottom: 0, right: 0)
+        sourceRow.edgeInsets = detailInsets
 
         noticeLabel.font = .systemFont(ofSize: 11.5)
         noticeLabel.maximumNumberOfLines = 2
         noticeLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         let noticeWrap = NSStackView(views: [noticeLabel])
         noticeWrap.orientation = .horizontal
-        noticeWrap.edgeInsets = NSEdgeInsets(top: 0, left: 26, bottom: 0, right: 0)
+        noticeWrap.edgeInsets = detailInsets
 
         let stack = NSStackView(views: [topRow, sourceRow, noticeWrap])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 3
+        // 核对提示缩短或消失时，复用中的行也要按内容收回高度。
+        for part in [topRow, sourceRow, noticeWrap, stack] {
+            part.setHuggingPriority(.required, for: .vertical)
+        }
         stack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(stack)
 
@@ -1532,6 +1678,14 @@ private final class DeliveryRowCellView: NSTableCellView {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
+
+    static func sameContent(_ lhs: DeliveryRow, _ rhs: DeliveryRow) -> Bool {
+        lhs.item.id == rhs.item.id && lhs.item.label == rhs.item.label
+            && lhs.item.required == rhs.item.required && lhs.item.included == rhs.item.included
+            && lhs.item.url == rhs.item.url && lhs.previousURL == rhs.previousURL
+            && lhs.pages == rhs.pages && lhs.range == rhs.range
+            && lhs.error == rhs.error && lhs.warning == rhs.warning && lhs.change == rhs.change
+    }
 
     func configure(row: DeliveryRow, index: Int, dark: Bool) {
         let item = row.item

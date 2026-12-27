@@ -23,6 +23,7 @@ extension Notification.Name {
     /// userInfo["data"] 为 JSON 编码的 BatchRenameFinishPayload。
     /// completedPaths 为成功项的原路径 [String]，completedDestinations 为原路径到实际落点的 [String: String]。
     static let srcBatchRenameFinish = Notification.Name("com.zxl.superrightclick.batchRename.finish")
+    static let srcBatchRenameUndone = Notification.Name("com.zxl.superrightclick.batchRename.undone")
 }
 
 enum UpdatePreferences {
@@ -86,6 +87,8 @@ struct BatchRenameSession {
     private(set) var rows: [BatchRenameItem] = []
     private(set) var plan = BatchRenamePlan(items: [])
     private(set) var completedDestinations: [String: String] = [:]
+    private(set) var undonePaths: Set<String> = []
+    private var completedRequest: [String: String] = [:]
     private(set) var failures: [String: String] = [:]
     private(set) var lastRules: BatchRenameRules?
     private(set) var resultError: String?
@@ -162,11 +165,21 @@ struct BatchRenameSession {
             let path = item.sourceURL.path
             if completed.contains(path) {
                 completedDestinations[path] = destinations?[path] ?? item.destinationURL.path
+                completedRequest[path] = result.requestID
             } else {
                 pending.append(item)
                 failures[path] = reasons[path] ?? byName[item.originalName] ?? L10n.text("同批里有冲突，未执行")
             }
         }
         plan = BatchRenamePlan(items: pending)
+    }
+
+    /// 仅撤销该轮实际恢复的行。用户主动撤销的文件不参与“仅重试失败项”。
+    mutating func didUndo(requestID: String, paths: [String]) {
+        for path in paths where completedRequest[path] == requestID {
+            completedRequest.removeValue(forKey: path)
+            completedDestinations.removeValue(forKey: path)
+            undonePaths.insert(path)
+        }
     }
 }

@@ -10,6 +10,7 @@ extension TestCore {
         try testDeliveryMissing()
         try testDeliveryIdentity()
         try testDeliveryDocuments()
+        try testDeliveryFormFields()
         try testDeliveryImages()
         try testDeliveryTruncation()
         try testDeliveryDuplicates()
@@ -38,11 +39,11 @@ extension TestCore {
         item.expected = nil
     }
 
-    /// 手写对象的最小 PDF，用来造签名栏、零页和缺页
+    /// 手写对象的最小 PDF，用来造表单、零页和缺页
     private static func rawPDF(_ url: URL, form: String = "", pages: String = "[3 0 R]", count: Int = 1,
-                               more: [String] = []) throws {
+                               pageEntries: String = "", more: [String] = []) throws {
         let objects = ["<< /Type /Catalog /Pages 2 0 R \(form) >>", "<< /Type /Pages /Kids \(pages) /Count \(count) >>",
-                       "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 300] >>"] + more
+                       "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 300] \(pageEntries) >>"] + more
         var text = "%PDF-1.7\n"
         var table = ""
         for (index, object) in objects.enumerated() {
@@ -211,6 +212,144 @@ extension TestCore {
         try checkEqual(inspectOne(file("signed.pdf"), included: false).warning, nil, "已单独保留就不再提醒")
     }
 
+    private static func testDeliveryFormFields() throws {
+        let dir = try makeDir("delivery-forms")
+        let parent = try FileIdentity.read(dir)
+        let fields = "/AcroForm << /Fields [4 0 R] >>"
+        let annotation = "/Annots [4 0 R]"
+        let widget = "/Type /Annot /Subtype /Widget /P 3 0 R /Rect [10 10 50 50] /F 4"
+        func file(_ name: String) -> URL { dir.appendingPathComponent(name + ".pdf") }
+        func appearance(_ drawing: String) -> String {
+            "<< /Type /XObject /Subtype /Form /BBox [0 0 40 40] /Resources << >> /Length \(drawing.utf8.count) >>\n"
+                + "stream\n\(drawing)endstream"
+        }
+        func checkbox(_ url: URL, name: String, state: String) throws {
+            try rawPDF(url, form: fields, pageEntries: annotation, more: [
+                "<< \(widget) /FT /Btn /T (\(name)) /V /\(state) /AS /\(state) /AP << /N << /Yes 5 0 R /Off 6 0 R >> >> >>",
+                appearance("0 G 2 w 2 2 36 36 re S 8 20 m 16 10 l 32 32 l S\n"),
+                appearance("0 G 2 w 2 2 36 36 re S\n"),
+            ])
+        }
+        let plan = try DeliveryPlan(DeliveryViewState(fileName: "合并结果.pdf"))
+        func blocked(_ left: URL, _ right: URL) throws {
+            let before = try FileManager.default.contentsOfDirectory(atPath: dir.path).sorted()
+            let undo = UndoCenter.shared.current?.id
+            let review = inspect([item(left), item(right)])
+            try check(!review.canExport && review.pageCount == 2, "同名字段阻止导出，保留两份材料和页码")
+            try checkContains(review.rows[1].error ?? "", "和第 1 项有同名表单字段")
+            try checkContains(review.rows[1].error ?? "", "单独保留原件")
+            try check((try? plan.export(review, into: dir, parent: parent) { _ in }) == nil, "清单拒绝合并")
+            guard case .failure(let problem) = MediaOps.mergePDFs([left, right]) else {
+                throw TestError(message: "普通合并放过了同名字段")
+            }
+            try checkContains(problem.reason, "同名表单字段")
+            try checkContains(problem.reason, "单独保留原件")
+            try checkEqual(try FileManager.default.contentsOfDirectory(atPath: dir.path).sorted(), before, "拦截前不写成品")
+            try checkEqual(UndoCenter.shared.current?.id, undo, "拦截时不覆盖撤销记录")
+        }
+
+        let a = file("A"), b = file("B"), c = file("C")
+        try checkbox(a, name: "Answer", state: "Yes")
+        try checkbox(b, name: "Answer", state: "Off")
+        try checkbox(c, name: "Another", state: "Off")
+        let originals = try [a, b, c].map { try Data(contentsOf: $0) }
+        try blocked(a, b)
+        try blocked(b, a)
+        var cached = inspect([item(a), item(b)]).items
+        cached.reverse()
+        try check(!inspect(cached).canExport, "从缓存换序也要检查字段")
+        cached[1].included = false
+        let single = inspect(cached)
+        try check(single.canExport && single.pageCount == 1, "单独保留的表单不参与冲突")
+        let onlyB = try plan.export(inspect([item(b)]), into: dir, parent: parent) { _ in }
+        try checkCheckboxes(onlyB.output.url, ["Off"])
+        let different = inspect([item(a), item(c)])
+        let separate = try DeliveryPlan(DeliveryViewState(fileName: "不同字段.pdf"))
+        let exported = try separate.export(different, into: dir, parent: parent) { _ in }
+        try checkCheckboxes(exported.output.url, ["Yes", "Off"])
+        let merged = try MediaOps.mergePDFs([a, c]).get()
+        defer { UndoCenter.shared.clear() }
+        try checkCheckboxes(merged.url, ["Yes", "Off"])
+        try checkEqual(try [a, b, c].map { try Data(contentsOf: $0) }, originals, "原件逐字节一致")
+
+        // 只有父字段命名，子控件没有 T。另一份文件只有页批注，没有 AcroForm。
+        let group = file("group"), orphan = file("orphan")
+        try rawPDF(group, form: fields, pageEntries: "/Annots [5 0 R 6 0 R]", more: [
+            "<< /FT /Btn /T (Answer) /Kids [5 0 R 6 0 R] >>",
+            "<< \(widget) /Parent 4 0 R >>", "<< \(widget) /Parent 4 0 R >>",
+        ])
+        try check(inspect([item(group)]).canExport, "同一文档的多个控件可以共用父字段")
+        try rawPDF(orphan, pageEntries: annotation, more: [
+            "<< \(widget) /Parent 5 0 R >>", "<< /FT /Btn /T <FEFF0041006E0073007700650072> >>",
+        ])
+        try blocked(a, group)
+        try blocked(group, orphan)
+        let inconsistent = file("inconsistent")
+        try rawPDF(inconsistent, form: fields, pageEntries: "/Annots [5 0 R]", more: [
+            "<< /FT /Btn /T (Other) /Kids [5 0 R] >>", "<< \(widget) /Parent 6 0 R >>", "<< /FT /Btn /T (Answer) >>",
+        ])
+        try blocked(a, inconsistent)
+
+        func nested(_ group: String, _ field: String) throws -> URL {
+            let url = file(group + "-" + field)
+            try rawPDF(url, form: fields, more: ["<< /T (\(group)) /Kids [5 0 R] >>",
+                                                "<< /Parent 4 0 R /FT /Tx /T (\(field)) >>"])
+            return url
+        }
+        let nestedA = try nested("Form", "Answer"), flat = file("flat")
+        try rawPDF(flat, form: fields, more: ["<< /FT /Tx /T (Form.Answer) >>"])
+        try blocked(nestedA, flat)
+        let other = try nested("Other", "Answer"), sibling = try nested("Form", "Name")
+        try check(inspect([item(nestedA), item(other), item(sibling)]).canExport, "只共享组名或末级名不冲突")
+        let note = file("note")
+        try rawPDF(note, pageEntries: annotation, more: ["<< /Subtype /Text /T (Answer) /Rect [0 0 5 5] >>"])
+        try check(inspect([item(a), item(note)]).canExport, "普通批注的作者名不是字段名")
+
+        let unnamed = file("unnamed"), empty = file("empty-name")
+        try rawPDF(unnamed, form: fields, pageEntries: annotation, more: ["<< \(widget) /FT /Btn >>"])
+        try checkbox(empty, name: "", state: "Yes")
+        try check(inspect([item(unnamed), item(empty)]).canExport, "无字段名的按钮不等同于显式空名称")
+        let emptyB = file("empty-name-b")
+        try checkbox(emptyB, name: "", state: "Off")
+        try blocked(empty, emptyB)
+
+        let malformed = file("malformed")
+        try rawPDF(malformed, pageEntries: annotation, more: ["<< \(widget) /Parent 4 0 R >>"])
+        try checkContains(inspectOne(malformed).error ?? "", "无法完整检查")
+        guard case .failure(let issue) = MediaOps.mergePDFs([a, malformed]) else {
+            throw TestError(message: "循环的父字段不能当作无重名通过")
+        }
+        try checkContains(issue.reason, "单独保留原件")
+    }
+
+    private static func checkCheckboxes(_ url: URL, _ states: [String]) throws {
+        let pdf = try unwrap(CGPDFDocument(url as CFURL), "回读表单")
+        try checkEqual(pdf.numberOfPages, states.count)
+        for (index, expected) in states.enumerated() {
+            var annotations: CGPDFArrayRef?
+            var field: CGPDFDictionaryRef?, appearance: CGPDFDictionaryRef?, normal: CGPDFDictionaryRef?
+            var value: UnsafePointer<CChar>?, state: UnsafePointer<CChar>?
+            var stream: CGPDFStreamRef?
+            var format: CGPDFDataFormat = .raw
+            guard let page = pdf.page(at: index + 1)?.dictionary,
+                  CGPDFDictionaryGetArray(page, "Annots", &annotations), let annotations,
+                  CGPDFArrayGetDictionary(annotations, 0, &field), let field,
+                  CGPDFDictionaryGetName(field, "V", &value), let value,
+                  CGPDFDictionaryGetName(field, "AS", &state), let state,
+                  CGPDFDictionaryGetDictionary(field, "AP", &appearance), let appearance,
+                  CGPDFDictionaryGetDictionary(appearance, "N", &normal), let normal,
+                  CGPDFDictionaryGetStream(normal, state, &stream), let stream,
+                  let data = CGPDFStreamCopyData(stream, &format) else {
+                throw TestError(message: "第 \(index + 1) 页缺少复选框值或外观")
+            }
+            try checkEqual(String(cString: value), expected, "复选框值")
+            try checkEqual(String(cString: state), expected, "复选框外观状态")
+            let drawing = String(decoding: data as Data, as: UTF8.self)
+            try checkContains(drawing, "36 36 re S", "复选框边框")
+            try checkEqual(drawing.contains("32 32 l S"), expected == "Yes", "实际勾选图形")
+        }
+    }
+
     private static func testDeliveryImages() throws {
         let dir = try makeDir("delivery-images")
         let image = makeNoiseImage(width: 160, height: 120, opaque: true)
@@ -347,7 +486,9 @@ extension TestCore {
                        ["原第 3 页，现第 1 页", "原第 1–2 页，现第 2–3 页", nil], "换序")
         items = first.rows.map(\.item)
         items[0].included = false
-        try checkEqual(inspect(items, since: first).rows.map(\.change),
+        let kept = inspect(items, since: first)
+        try check(kept.removedItems.isEmpty, "单独保留的行仍在清单中")
+        try checkEqual(kept.rows.map(\.change),
                        ["改为单独保留 · 原第 1–2 页", "原第 3 页，现第 1 页", "原第 4 页，现第 2 页"])
         items = Array(first.rows.map(\.item).dropFirst())
         items.append(item(new))
@@ -364,5 +505,19 @@ extension TestCore {
         replace(&items[0], with: new)
         try checkEqual(inspect(items, since: pending).rows.map(\.change), ["新加入 · 第 1–3 页", nil, nil])
         try checkEqual(inspect(items, since: first).rows[2].change, "原第 4 页，现第 5 页")
+
+        let reduced = inspect([second.rows[1].item], since: second)
+        try checkEqual(reduced.removedItems.map(\.item.id), [second.rows[0].item.id, second.rows[2].item.id])
+        try checkEqual(reduced.removedItems.map(\.range), [1...3, 5...5], "保留上一版行序和原页码")
+        try check(reduced.removedItems.allSatisfy { $0.change == nil && $0.previousURL == nil }, "移除行不带更早的差异")
+        try FileManager.default.removeItem(at: old)
+        let rebased = DeliveryInspector.compare(reduced, previous: first)
+        try checkEqual(rebased.removedItems.map(\.range), [1...2, 4...4], "只用快照恢复上一版差异")
+        try checkEqual(rebased.removedItems.first?.item.url, old)
+        try checkEqual(rebased.rows.first?.change, "原第 3 页，现第 1 页")
+        for clean in [DeliveryInspector.compare(second, previous: second), DeliveryInspector.compare(reduced, previous: nil)] {
+            try check(clean.removedItems.isEmpty && clean.rows.allSatisfy { $0.change == nil && $0.previousURL == nil },
+                      "切换基准清理旧换件和移除标记")
+        }
     }
 }

@@ -13,12 +13,11 @@ final class ExtensionState {
     private(set) var undoID: String?
 
     private static let lastConfigKey = "lastConfig"
-    private var missingFolderPaths = Set<String>()
-    private var checkingFolders = false
+    private var folderStatus: [String: FolderProbe.Status] = [:]
 
     var menuFolders: [FolderItem] {
         config.orderedFoldersForQuickAccess(includeMissing: true)
-            .filter { !missingFolderPaths.contains($0.path) }
+            .filter { folderStatus[$0.path]?.isMissing != true }
     }
 
     private init() {
@@ -33,7 +32,6 @@ final class ExtensionState {
 
     /// 同步失败可沿用配置。剪切和撤销只展示本次核实过的状态。
     func refresh(selection: [URL] = [], folder: URL? = nil, id: String? = nil) {
-        defer { checkFoldersInBackground() }
         let large = selection.count > 64
         if large, let id {
             delivery.async {
@@ -52,24 +50,11 @@ final class ExtensionState {
         undoID = response.undoID
         undoTitle = undoID == nil ? nil : response.undoTitle
         cut = response.cutSummary
+        folderStatus = response.folderStatus ?? [:]
         canDeleteForever = response.canDeleteForever ?? (large && !selection.contains(where: \.hasDirectoryPath))
         guard let latest = response.config, latest != config else { return }
         config = latest
         UserDefaults.standard.set(try? JSONEncoder().encode(latest), forKey: Self.lastConfigKey)
-    }
-
-    // 离线挂载点可能阻塞文件查询。菜单沿用上次探测结果，实际操作仍由主程序核实目标。
-    private func checkFoldersInBackground() {
-        guard !checkingFolders else { return }
-        let folders = config.folders.filter(\.isEnabled)
-        checkingFolders = true
-        DispatchQueue.global(qos: .utility).async {
-            let missing = Set(folders.filter(\.isMissing).map(\.path))
-            DispatchQueue.main.async {
-                self.missingFolderPaths = missing
-                self.checkingFolders = false
-            }
-        }
     }
 
     // MARK: - 菜单项对应的动作
@@ -85,6 +70,9 @@ final class ExtensionState {
     func registerAction(_ info: ActionInfo) -> Int {
         var action = info
         action.selectionID = selectionID
+        if (info.kind == .moveTo || info.kind == .copyTo), let path = info.payload {
+            action.confirmedFolder = folderStatus[path]?.identity
+        }
         return actions.register(action)
     }
 
@@ -98,7 +86,7 @@ final class ExtensionState {
         delivery.async {
             let request = ChannelRequest(op: .action, id: UUID().uuidString, kind: action.kind,
                                          payload: action.payload, paths: action.urls.map(\.path),
-                                         selectionID: action.selectionID)
+                                         selectionID: action.selectionID, confirmedFolder: action.confirmedFolder)
             self.deliver(request)
         }
     }

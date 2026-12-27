@@ -64,7 +64,7 @@ final class QuickPanelController {
         window.positionAndShow(nearCursor: anchorNearCursor)
         installDismissMonitors()
 
-        // 首帧已在 16ms 内呈现并挂接键盘监听；异步读取访达真实选中项
+        // 先显示面板并挂接键盘监听，再异步读取访达选中项
         requestFinderContext(generation: gen)
     }
 
@@ -191,18 +191,21 @@ private final class QuickPrismPanel: NSPanel {
     // 二级视图状态
     private var searchQuery: String = ""
     private var focusedListIndex: Int = 0
+    private var listRows: [PanelListRow] = []
+    private weak var listHint: NSTextField?
+    private var defaultListHint = ""
     private var selectedImagePreset: ImageProcessPreset = .jpg
     /// 这次打开面板后用滑块调过的档位
     private var imageQualities: [ImageProcessPreset: Double] = [:]
     private var imageEstimates: [ImageProcessPreset: ImagePreview] = [:]
     private var estimateTask: Task<Void, Never>?
     private var imageRows: [ImageProcessPreset: ChoiceRowView] = [:]
+    private weak var imageQualitySlider: NSSlider?
+    private weak var imageRunButton: PrismButton?
     private weak var imageQualityLabel: NSTextField?
     private weak var imageSizeLabel: NSTextField?
     private weak var imageDeltaLabel: NSTextField?
     private weak var imageNamesLabel: NSTextField?
-    private weak var focusedRow: NSView?
-    private weak var listHint: NSTextField?
     private var pdfItems: [PDFItemInfo] = []
     private var pdfCheck: UUID?
     private weak var pdfList: PDFListView?
@@ -345,6 +348,7 @@ private final class QuickPrismPanel: NSPanel {
             self.mouseTracker = nil
         }
         keyButtons.removeAll()
+        listRows.removeAll()
         gridContainer = nil
         thumbFanView = nil
         newFileField = nil
@@ -649,7 +653,7 @@ private final class QuickPrismPanel: NSPanel {
         newFileField = nil
         newFileHintLabel = nil
         newFileCreateBtn = nil
-        focusedRow = nil
+        listRows.removeAll()
 
         let dark = PrismStyle.isDark(glass.effectiveAppearance)
         edgeRefraction.isSubView = (mode != .root)
@@ -685,9 +689,10 @@ private final class QuickPrismPanel: NSPanel {
         ])
 
         resizeKeepingTop()
-        if let focusedRow {
+        if let first = listRows.first, first.enclosingScrollView != nil {
             shadowHost.layoutSubtreeIfNeeded()
             // 连同列表边框一起露出来
+            let focusedRow = listRows.indices.contains(focusedListIndex) ? listRows[focusedListIndex] : first
             focusedRow.scrollToVisible(focusedRow.bounds.insetBy(dx: 0, dy: -6))
         }
         if mode == .pdfMerge {
@@ -1690,7 +1695,7 @@ private final class QuickPrismPanel: NSPanel {
         let sample = context.selection.first ?? context.workingFolder ?? FileManager.default.homeDirectoryForCurrentUser
         let lastFmt = context.config.lastChoices.pathFormat
 
-        let rows: [NSView] = PathCopyFormat.allCases.enumerated().map { idx, fmt in
+        let rows = PathCopyFormat.allCases.enumerated().map { idx, fmt in
             let preview = fmt.format(sample)
             let badge = fmt == lastFmt ? L10n.text("上次 Q") : nil
             return ChoiceRowView(
@@ -1699,7 +1704,6 @@ private final class QuickPrismPanel: NSPanel {
                 detail: preview,
                 trailingText: badge,
                 trailingWarn: false,
-                checked: false,
                 focused: idx == focusedListIndex,
                 disabled: false,
                 dark: dark
@@ -1739,7 +1743,7 @@ private final class QuickPrismPanel: NSPanel {
         if folders.isEmpty {
             col.addArrangedSubview(buildEmptyBox(title: L10n.text("还没有常用目录"), subtitle: L10n.text("前往「设置 → 常用目录」添加文件夹"), dark: dark, width: w))
         } else {
-            let rows: [NSView] = folders.enumerated().map { idx, folder in
+            let rows = folders.enumerated().map { idx, folder in
                 let isMissing = isMissing(folder)
                 let trailing = isMissing ? L10n.text("未连接") : (folder.path == lastPath ? L10n.text("上次 %@", key.rawValue) : nil)
                 let shortPath = folder.path.replacingOccurrences(of: FileManager.default.homeDirectoryForCurrentUser.path, with: "~")
@@ -1749,7 +1753,6 @@ private final class QuickPrismPanel: NSPanel {
                     detail: shortPath,
                     trailingText: trailing,
                     trailingWarn: isMissing,
-                    checked: false,
                     focused: idx == focusedListIndex,
                     disabled: isMissing,
                     dark: dark
@@ -1835,6 +1838,10 @@ private final class QuickPrismPanel: NSPanel {
         for (preset, row) in imageRows {
             row.updateEstimate(detail: fallbackImageEstimate(for: preset).firstOut, trailing: imageRowTag(preset))
         }
+        updateImageSummary()
+    }
+
+    private func updateImageSummary() {
         let estimate = fallbackImageEstimate(for: selectedImagePreset)
         let before = ByteCountFormatter.string(fromByteCount: estimate.originalBytes, countStyle: .file)
         let after = ByteCountFormatter.string(fromByteCount: estimate.totalBytes, countStyle: .file)
@@ -1845,6 +1852,18 @@ private final class QuickPrismPanel: NSPanel {
         imageDeltaLabel?.stringValue = difference >= 0 ? L10n.text("省下 %@", delta) : L10n.text("增加 %@", delta)
         imageDeltaLabel?.textColor = difference >= 0 ? PrismStyle.green(dark: dark) : PrismStyle.muted(dark: dark)
         imageNamesLabel?.stringValue = imageEstimateNames(estimate.allNames)
+    }
+
+    private func updateImageControls() {
+        let preset = selectedImagePreset
+        let percent = quality(for: preset) * 100
+        imageQualitySlider?.doubleValue = percent
+        imageQualitySlider?.isEnabled = preset.supportsQuality
+        imageQualityLabel?.stringValue = preset.supportsQuality ? "\(Int(percent.rounded()))%" : L10n.text("无损")
+        imageRunButton?.title = preset == .compressStandard || preset == .compressSmall
+            ? L10n.text("压缩图片 ↩") : "\(preset.shortLabel) ↩"
+        imageRunButton?.updateAppearance()
+        updateImageSummary()
     }
 
     private func imageEstimateNames(_ names: String) -> String {
@@ -1897,7 +1916,7 @@ private final class QuickPrismPanel: NSPanel {
         ))
 
         let lastPreset = context.config.lastChoices.imagePreset
-        var rows: [NSView] = ImageProcessPreset.allCases.enumerated().map { idx, preset in
+        var rows = ImageProcessPreset.allCases.enumerated().map { idx, preset in
             let row = ChoiceRowView(
                 number: idx + 1,
                 title: preset.title,
@@ -1909,10 +1928,7 @@ private final class QuickPrismPanel: NSPanel {
                 disabled: false,
                 dark: dark
             ) { [weak self] in
-                guard let self else { return }
-                self.selectedImagePreset = preset
-                self.focusedListIndex = idx
-                self.rebuildUI()
+                self?.focusListRow(at: idx)
             }
             imageRows[preset] = row
             return row
@@ -1924,7 +1940,6 @@ private final class QuickPrismPanel: NSPanel {
                 detail: scopeText(context.pdfs.count, isPDF: true),
                 trailingText: nil,
                 trailingWarn: false,
-                checked: false,
                 focused: focusedListIndex == rows.count,
                 disabled: false,
                 dark: dark
@@ -1933,7 +1948,6 @@ private final class QuickPrismPanel: NSPanel {
         col.addArrangedSubview(wrapListStack(rows, width: w, dark: dark))
 
         // 预估卡片 + 质量滑块 + 执行按钮
-        let currentEst = fallbackImageEstimate(for: selectedImagePreset)
         let previewCard = NSView()
         previewCard.wantsLayer = true
         previewCard.layer?.cornerRadius = 13
@@ -1944,26 +1958,19 @@ private final class QuickPrismPanel: NSPanel {
         previewCard.translatesAutoresizingMaskIntoConstraints = false
         previewCard.widthAnchor.constraint(equalToConstant: w).isActive = true
 
-        let beforeStr = ByteCountFormatter.string(fromByteCount: currentEst.originalBytes, countStyle: .file)
-        let afterStr = ByteCountFormatter.string(fromByteCount: currentEst.totalBytes, countStyle: .file)
-        let saved = currentEst.originalBytes - currentEst.totalBytes
-
-        let sizeSummary = NSTextField(labelWithString: L10n.text("%@ → 约 %@", beforeStr, afterStr))
+        let sizeSummary = NSTextField(labelWithString: "")
         sizeSummary.font = PrismStyle.roundedFont(size: 15.5, weight: .semibold)
         sizeSummary.textColor = PrismStyle.ink(dark: dark)
 
-        let deltaLabel = NSTextField(labelWithString: saved >= 0
-            ? L10n.text("省下 %@", ByteCountFormatter.string(fromByteCount: saved, countStyle: .file))
-            : L10n.text("增加 %@", ByteCountFormatter.string(fromByteCount: -saved, countStyle: .file)))
+        let deltaLabel = NSTextField(labelWithString: "")
         deltaLabel.font = .systemFont(ofSize: 12, weight: .medium)
-        deltaLabel.textColor = saved >= 0 ? PrismStyle.green(dark: dark) : PrismStyle.muted(dark: dark)
         deltaLabel.setContentHuggingPriority(.required, for: .horizontal)
 
         let topRow = NSStackView(views: [sizeSummary, NSView(), deltaLabel])
         topRow.orientation = .horizontal
         topRow.alignment = .centerY
 
-        let namesLabel = NSTextField(labelWithString: imageEstimateNames(currentEst.allNames))
+        let namesLabel = NSTextField(labelWithString: "")
         namesLabel.font = .systemFont(ofSize: 11)
         namesLabel.textColor = PrismStyle.dim(dark: dark)
         namesLabel.lineBreakMode = .byTruncatingTail
@@ -1978,27 +1985,26 @@ private final class QuickPrismPanel: NSPanel {
         qLabel.font = .systemFont(ofSize: 12)
         qLabel.textColor = PrismStyle.muted(dark: dark)
 
-        let imageQuality = quality(for: selectedImagePreset)
-        let slider = NSSlider(value: imageQuality * 100, minValue: 30, maxValue: 100,
+        let slider = NSSlider(value: 100, minValue: 30, maxValue: 100,
                               target: self, action: #selector(qualitySliderChanged(_:)))
-        slider.isEnabled = selectedImagePreset.supportsQuality
         slider.controlSize = .small
         slider.translatesAutoresizingMaskIntoConstraints = false
         slider.widthAnchor.constraint(equalToConstant: 110).isActive = true
 
-        let qVal = NSTextField(labelWithString: selectedImagePreset.supportsQuality ? "\(Int((imageQuality * 100).rounded()))%" : L10n.text("无损"))
+        let qVal = NSTextField(labelWithString: "")
         qVal.font = PrismStyle.roundedFont(size: 12, weight: .medium)
         qVal.textColor = PrismStyle.muted(dark: dark)
         qVal.setContentHuggingPriority(.required, for: .horizontal)
 
+        let runBtn = PrismButton(title: "", style: .primary, target: self, action: #selector(runImageConvertTapped))
+        imageQualitySlider = slider
+        imageRunButton = runBtn
         imageQualityLabel = qVal
         imageSizeLabel = sizeSummary
         imageDeltaLabel = deltaLabel
         imageNamesLabel = namesLabel
 
-        let runTitle = selectedImagePreset == .compressStandard || selectedImagePreset == .compressSmall
-            ? L10n.text("压缩图片 ↩") : "\(selectedImagePreset.shortLabel) ↩"
-        let runBtn = PrismButton(title: runTitle, style: .primary, target: self, action: #selector(runImageConvertTapped))
+        updateImageControls()
 
         let bottomRow = NSStackView(views: [qLabel, slider, qVal, NSView(), runBtn])
         bottomRow.orientation = .horizontal
@@ -2323,9 +2329,9 @@ private final class QuickPrismPanel: NSPanel {
             disabledReason: blankReason,
             run: { [weak self] in
                 guard let self else { return }
-                let urls = self.context.selection
+                let action = ActionInfo(kind: .toggleHiddenItem, urls: self.context.selection, selectionID: self.context.selectionID)
                 self.onDismiss()
-                ActionServer.shared.perform(ActionInfo(kind: .toggleHiddenItem, urls: urls))
+                ActionServer.shared.perform(action)
             }
         ))
         list.append(SearchEntry(
@@ -2444,7 +2450,7 @@ private final class QuickPrismPanel: NSPanel {
         if matches.isEmpty {
             col.addArrangedSubview(buildEmptyBox(title: L10n.text("没有匹配的动作"), subtitle: L10n.text("按退格键重输，或按 Esc 返回"), dark: dark, width: w))
         } else {
-            let rows: [NSView] = matches.enumerated().map { idx, item in
+            let rows = matches.enumerated().map { idx, item in
                 SearchResultRowView(
                     icon: MenuIconFactory.prismIcon(item.iconID, size: 18, dimmed: item.disabledReason != nil, isDark: dark),
                     title: item.title,
@@ -2521,7 +2527,8 @@ private final class QuickPrismPanel: NSPanel {
         return head
     }
 
-    private func wrapListStack(_ rows: [NSView], width: CGFloat, dark: Bool) -> NSView {
+    private func wrapListStack(_ rows: [PanelListRow], width: CGFloat, dark: Bool) -> NSView {
+        listRows = rows
         let box = NSView()
         box.wantsLayer = true
         box.layer?.cornerRadius = 15
@@ -2550,9 +2557,8 @@ private final class QuickPrismPanel: NSPanel {
     }
 
     /// 超过 visible 行时改为滚动，选中的行会自动滚到可见处
-    private func scrollingList(_ rows: [NSView], visible: Int, width: CGFloat, dark: Bool) -> NSView {
+    private func scrollingList(_ rows: [PanelListRow], visible: Int, width: CGFloat, dark: Bool) -> NSView {
         let list = wrapListStack(rows, width: width, dark: dark)
-        focusedRow = rows.indices.contains(focusedListIndex) ? rows[focusedListIndex] : rows.first
         guard rows.count > visible else { return list }
         let height = list.fittingSize.height
         list.translatesAutoresizingMaskIntoConstraints = true
@@ -2620,6 +2626,7 @@ private final class QuickPrismPanel: NSPanel {
         l.lineBreakMode = .byTruncatingTail
         l.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         listHint = l
+        defaultListHint = left
         l.translatesAutoresizingMaskIntoConstraints = false
 
         let r = NSTextField(labelWithString: right)
@@ -2697,9 +2704,9 @@ private final class QuickPrismPanel: NSPanel {
             case 51: // Backspace
                 if !searchQuery.isEmpty { searchQuery.removeLast(); focusedListIndex = 0; rebuildUI() }
             case 126: // Up
-                moveListFocus(delta: -1, count: filteredSearchEntries().count)
+                moveListFocus(delta: -1, count: listRows.count)
             case 125: // Down
-                moveListFocus(delta: 1, count: filteredSearchEntries().count)
+                moveListFocus(delta: 1, count: listRows.count)
             case 36, 76: // Return
                 let list = filteredSearchEntries()
                 if list.indices.contains(focusedListIndex) {
@@ -2789,22 +2796,9 @@ private final class QuickPrismPanel: NSPanel {
             default: 0
             }
             focusKey(all[(idx + delta + all.count) % all.count])
-        case .pathCopy:
+        case .pathCopy, .folderList, .imageProcess:
             if keyCode == 126 || keyCode == 125 {
-                moveListFocus(delta: keyCode == 125 ? 1 : -1, count: PathCopyFormat.allCases.count)
-            }
-        case .folderList:
-            let count = context.config.orderedFoldersForQuickAccess(includeMissing: true).count
-            if keyCode == 126 || keyCode == 125 {
-                moveListFocus(delta: keyCode == 125 ? 1 : -1, count: count)
-            }
-        case .imageProcess:
-            if keyCode == 126 || keyCode == 125 {
-                let presets = ImageProcessPreset.allCases
-                let count = presets.count + (canMergePDFs ? 1 : 0)
-                focusedListIndex = (focusedListIndex + (keyCode == 125 ? 1 : -1) + count) % count
-                if presets.indices.contains(focusedListIndex) { selectedImagePreset = presets[focusedListIndex] }
-                rebuildUI()
+                moveListFocus(delta: keyCode == 125 ? 1 : -1, count: listRows.count)
             }
         case .pdfMerge:
             if keyCode == 126 || keyCode == 125 {
@@ -2823,9 +2817,30 @@ private final class QuickPrismPanel: NSPanel {
     private func moveListFocus(delta: Int, count: Int) {
         guard count > 0 else { return }
         // -1 表示还没有选中任何一行
-        focusedListIndex = focusedListIndex < 0 ? (delta > 0 ? 0 : count - 1) : (focusedListIndex + delta + count) % count
-        missedMessage = nil
-        rebuildUI()
+        let next = focusedListIndex < 0 ? (delta > 0 ? 0 : count - 1) : (focusedListIndex + delta + count) % count
+        focusListRow(at: next)
+    }
+
+    private func focusListRow(at index: Int) {
+        guard listRows.indices.contains(index) else { return }
+        if listRows.indices.contains(focusedListIndex) {
+            listRows[focusedListIndex].focused = false
+        }
+        focusedListIndex = index
+        let row = listRows[index]
+        row.focused = true
+        row.scrollToVisible(row.bounds.insetBy(dx: 0, dy: -6))
+        if missedMessage != nil {
+            missedMessage = nil
+            showHint(defaultListHint, warn: false)
+        }
+        // 混选时末行只把焦点移到「合并 PDF」，保留已选图片档位。
+        if mode == .imageProcess, ImageProcessPreset.allCases.indices.contains(index) {
+            imageRows[selectedImagePreset]?.setChecked(false)
+            selectedImagePreset = ImageProcessPreset.allCases[index]
+            imageRows[selectedImagePreset]?.setChecked(true)
+            updateImageControls()
+        }
     }
 
     private func handleDigit(_ digit: Int) {
@@ -3758,18 +3773,29 @@ private final class SegmentChipButton: NSView {
     override func mouseUp(with event: NSEvent) { if bounds.contains(convert(event.locationInWindow, from: nil)) { onTap() } }
 }
 
-private final class ChoiceRowView: NSView {
+private protocol PanelListRow: NSView {
+    var focused: Bool { get set }
+}
+
+private final class ChoiceRowView: NSView, PanelListRow {
     private weak var detailField: NSTextField?
     private weak var trailingField: NSTextField?
+    private weak var checkmark: NSImageView?
 
     func updateEstimate(detail: String, trailing: String) {
         detailField?.stringValue = detail
         trailingField?.stringValue = trailing
     }
 
+    func setChecked(_ checked: Bool) {
+        checkmark?.isHidden = !checked
+    }
+
     private let onTap: () -> Void
     private let dark: Bool
-    private let focused: Bool
+    var focused: Bool {
+        didSet { applyBg(hovered: false) }
+    }
     private let disabled: Bool
     private var tracking: NSTrackingArea?
 
@@ -3778,7 +3804,7 @@ private final class ChoiceRowView: NSView {
          detail: String,
          trailingText: String?,
          trailingWarn: Bool,
-         checked: Bool,
+         checked: Bool? = nil,
          focused: Bool,
          disabled: Bool,
          dark: Bool,
@@ -3821,10 +3847,12 @@ private final class ChoiceRowView: NSView {
             tr.setContentHuggingPriority(.required, for: .horizontal)
             views.append(tr)
         }
-        if checked {
+        if let checked {
             let chk = NSImageView(image: NSImage(systemSymbolName: "checkmark", accessibilityDescription: L10n.text("已选")) ?? NSImage())
             chk.contentTintColor = PrismStyle.blue(dark: dark)
             chk.setContentHuggingPriority(.required, for: .horizontal)
+            chk.isHidden = !checked
+            checkmark = chk
             views.append(chk)
         }
 
@@ -3874,10 +3902,12 @@ private final class ChoiceRowView: NSView {
     override func mouseUp(with event: NSEvent) { if bounds.contains(convert(event.locationInWindow, from: nil)) { onTap() } }
 }
 
-private final class SearchResultRowView: NSView {
+private final class SearchResultRowView: NSView, PanelListRow {
     private let onTap: () -> Void
     private let dark: Bool
-    private let focused: Bool
+    var focused: Bool {
+        didSet { applyFocus() }
+    }
     private var tracking: NSTrackingArea?
 
     init(icon: NSImage, title: String, disabledReason: String?, shortcut: String, focused: Bool, dark: Bool, onTap: @escaping () -> Void) {
@@ -3887,7 +3917,7 @@ private final class SearchResultRowView: NSView {
         super.init(frame: .zero)
         wantsLayer = true
         layer?.cornerRadius = 10
-        layer?.backgroundColor = focused ? PrismStyle.mark(dark: dark).cgColor : NSColor.clear.cgColor
+        applyFocus()
 
         let iv = NSImageView(image: icon)
         iv.translatesAutoresizingMaskIntoConstraints = false
@@ -3927,6 +3957,10 @@ private final class SearchResultRowView: NSView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
+    private func applyFocus() {
+        layer?.backgroundColor = focused ? PrismStyle.mark(dark: dark).cgColor : NSColor.clear.cgColor
+    }
+
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
         if let tracking { removeTrackingArea(tracking) }
@@ -3934,7 +3968,7 @@ private final class SearchResultRowView: NSView {
         addTrackingArea(tracking!)
     }
     override func mouseEntered(with event: NSEvent) { layer?.backgroundColor = PrismStyle.mark(dark: dark).cgColor }
-    override func mouseExited(with event: NSEvent) { layer?.backgroundColor = focused ? PrismStyle.mark(dark: dark).cgColor : NSColor.clear.cgColor }
+    override func mouseExited(with event: NSEvent) { applyFocus() }
     override func mouseUp(with event: NSEvent) { if bounds.contains(convert(event.locationInWindow, from: nil)) { onTap() } }
 }
 

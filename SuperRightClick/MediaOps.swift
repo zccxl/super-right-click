@@ -676,16 +676,21 @@ enum MediaOps {
 
         let progressTotal = 100
         var documents: [PDFDocument] = []
+        var fields = PDFFieldOwners()
         var totalPages = 0
         for (index, url) in pdfs.enumerated() {
-            let loaded: Result<PDFDocument, Problem> = autoreleasepool { loadMergeablePDF(url) }
-            switch loaded {
-            case .failure(let problem):
-                return .failure(problem)
-            case .success(let document):
+            do {
+                let (document, names) = try autoreleasepool { try loadMergeablePDF(url) }
+                if let earlier = fields.register(names, at: index) {
+                    let reason = L10n.text("「%@」和「%@」有同名表单字段，合并可能改变填写内容，请单独保留原件",
+                                           pdfs[earlier].lastPathComponent, url.lastPathComponent)
+                    return .failure(Problem(reason: reason))
+                }
                 documents.append(document)
                 totalPages += document.pageCount
                 progress?((index + 1) * 20 / pdfs.count, progressTotal)
+            } catch {
+                return .failure(Problem(error))
             }
         }
 
@@ -731,22 +736,21 @@ enum MediaOps {
         return .success(PDFMergeResult(url: published.url, pageCount: totalPages, undoID: undoID))
     }
 
-    private static func loadMergeablePDF(_ url: URL) -> Result<PDFDocument, Problem> {
+    private static func loadMergeablePDF(_ url: URL) throws -> (PDFDocument, Set<String>) {
         guard FileOps.Item(url, followLinks: false) != .missing else {
-            return .failure(Problem(reason: L10n.text("「%@」已经不在了", url.lastPathComponent), isGone: true))
+            throw Problem(reason: L10n.text("「%@」已经不在了", url.lastPathComponent), isGone: true)
         }
         let (info, document) = inspectPDF(url)
         guard let document else {
-            return .failure(Problem(reason: L10n.text("「%@」打不开，可能已经损坏", url.lastPathComponent)))
+            throw Problem(reason: L10n.text("「%@」打不开，可能已经损坏", url.lastPathComponent))
         }
         if info.isLocked {
-            return .failure(Problem(
-                reason: L10n.text("「%@」有密码保护，没能合并。先在「预览」里解锁另存后再合并", url.lastPathComponent)))
+            throw Problem(reason: L10n.text("「%@」有密码保护，没能合并。先在「预览」里解锁另存后再合并", url.lastPathComponent))
         }
         guard info.isMergeable else {
-            return .failure(Problem(reason: L10n.text("「%@」里没有可合并的页面", url.lastPathComponent)))
+            throw Problem(reason: L10n.text("「%@」里没有可合并的页面", url.lastPathComponent))
         }
-        return .success(document)
+        return (document, try PDFFormInfo(document, name: url.lastPathComponent).names)
     }
 
     // MARK: - 小工具

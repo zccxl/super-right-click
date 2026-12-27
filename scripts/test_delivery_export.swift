@@ -66,6 +66,10 @@ extension TestCore {
         try checkEqual(try inputs.map { try Data(contentsOf: $0.url) }, originals, "交付、压缩和撤销均保护原件")
         try testDeliveryExportImages()
         try testDeliveryExportConflicts()
+        try testDeliveryPhotoPages()
+        try testDeliveryPhotoPrivacy()
+        try testDeliveryPageOrder()
+        try testDeliveryCancel()
     }
 
     private static func testDeliveryExportImages() throws {
@@ -181,6 +185,228 @@ extension TestCore {
         try fm.createSymbolicLink(at: target, withDestinationURL: moved)
         try reject([current])
         try check(try fm.contentsOfDirectory(atPath: moved.path).isEmpty, "拒绝写入换过的目录或符号链接")
+    }
+
+    // MARK: - 照片
+
+    /// 竖拍的白底文字照片，两张版式相同，只有编号不同
+    private static func makeDeliveryScan(_ number: Int, width: Int = 2400, height: Int = 3200) throws -> CGImage {
+        let context = try unwrap(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                                           space: CGColorSpaceCreateDeviceRGB(),
+                                           bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue), "文字照片")
+        context.setFillColor(gray: 0.97, alpha: 1)
+        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        let font = NSFont.systemFont(ofSize: CGFloat(height) / 75)
+        for row in 0..<60 {
+            context.textPosition = CGPoint(x: width / 12, y: height * (row + 6) / 72)
+            let text = NSAttributedString(string: "合同条款 \(number) sample contract paragraph 123456", attributes: [.font: font])
+            CTLineDraw(CTLineCreateWithAttributedString(text), context)
+        }
+        return try unwrap(context.makeImage(), "文字照片")
+    }
+
+    /// 四角颜色不同，任何一种方向弄错都看得出来
+    private static func makeDeliveryCorners() throws -> CGImage {
+        let context = try unwrap(CGContext(data: nil, width: 640, height: 480, bitsPerComponent: 8, bytesPerRow: 0,
+                                           space: CGColorSpaceCreateDeviceRGB(),
+                                           bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue), "四角图")
+        let colors: [(CGFloat, CGFloat, CGFloat)] = [(1, 0, 0), (0, 1, 0), (0, 0, 1), (1, 1, 0)]
+        for (index, color) in colors.enumerated() {
+            context.setFillColor(red: color.0, green: color.1, blue: color.2, alpha: 1)
+            context.fill(CGRect(x: index % 2 * 320, y: index / 2 * 240, width: 320, height: 240))
+        }
+        return try unwrap(context.makeImage(), "四角图")
+    }
+
+    private static func deliveryCorners(_ size: CGSize, draw: (CGContext) -> Void) throws -> [UInt8] {
+        let width = Int(size.width), height = Int(size.height)
+        var pixels = [UInt8](repeating: 0, count: width * height * 4)
+        try pixels.withUnsafeMutableBytes { buffer in
+            draw(try unwrap(CGContext(data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8,
+                                      bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                      bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue), "取样"))
+        }
+        return [(1, 1), (3, 1), (1, 3), (3, 3)].flatMap { x, y -> [UInt8] in
+            let start = (height * y / 4 * width + width * x / 4) * 4
+            return pixels[start..<start + 3].map { $0 > 127 ? 1 : 0 }
+        }
+    }
+
+    private static func testDeliveryPhotoPages() throws {
+        let folder = try makeDir("交付照片")
+        let parent = try FileIdentity.read(folder)
+        func export(_ urls: [URL], limit: Int64?) throws -> DeliveryExport {
+            try DeliveryExporter.export(urls.map { try deliveryInput($0) },
+                                        to: folder.appendingPathComponent(UUID().uuidString + ".pdf"),
+                                        parentIdentity: parent, maxBytes: limit, compress: true) { _ in }
+        }
+
+        let scans = try (1...2).map { number in
+            let url = folder.appendingPathComponent("合同\(number).jpg")
+            try writeImage(makeDeliveryScan(number), to: url, type: .jpeg, quality: 0.85)
+            return url
+        }
+        let total = scans.reduce(0) { $0 + fileSize($1) }
+        let small = try export(scans, limit: total * 6 / 10)
+        try check(small.compressed && small.bytes <= total * 6 / 10, "竖拍白底文字照片压缩后不误判错页")
+        try checkEqual(small.pageCount, 2)
+        let twin = folder.appendingPathComponent("合同副本.jpg")
+        try FileManager.default.copyItem(at: scans[0], to: twin)
+        let twins = try export([scans[0], twin], limit: fileSize(scans[0]) * 3 / 2)
+        try check(!twins.compressed && twins.pageCount == 2, "相同图像只存一份，不提前放弃原画质")
+
+        let corners = try makeDeliveryCorners()
+        for orientation in 1...8 {
+            let url = folder.appendingPathComponent("方向\(orientation).jpg")
+            try writeImage(corners, to: url, type: .jpeg, quality: 0.9, orientation: orientation)
+            let source = try unwrap(CGImageSourceCreateWithURL(url as CFURL, nil), "方向图")
+            let upright = try unwrap(CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceThumbnailMaxPixelSize: 640
+            ] as CFDictionary), "系统转正")
+            let size = CGSize(width: upright.width, height: upright.height)
+            let result = try export([url], limit: nil)
+            let page = try unwrap(CGPDFDocument(result.output.url as CFURL)?.page(at: 1), "方向页")
+            try checkEqual(page.getBoxRect(.mediaBox).size, size, "方向 \(orientation) 的纸张")
+            try checkEqual(try deliveryCorners(size) { $0.drawPDFPage(page) },
+                           try deliveryCorners(size) { $0.draw(upright, in: CGRect(origin: .zero, size: size)) },
+                           "方向 \(orientation) 与系统一致")
+            try check(result.bytes < fileSize(url) + 20_000, "方向 \(orientation) 不展开成无损像素")
+        }
+
+        let heic = folder.appendingPathComponent("照片.heic")
+        do { try writeImage(makeDeliveryScan(3), to: heic, type: .heic, quality: 0.8, orientation: 6) } catch { return } // 此机不能编码 HEIC
+        let photo = try export([heic], limit: nil)
+        try check(photo.bytes < 2400 * 3200, "HEIC 不展开成无损像素")
+        try checkEqual(pdfPageWidths(photo.output.url), [3200], "HEIC 方向")
+    }
+
+    private static func testDeliveryPhotoPrivacy() throws {
+        let folder = try makeDir("交付隐私")
+        let photo = folder.appendingPathComponent("照片.jpg")
+        let marks = ["SRC_AUTHOR_MARK", "SRC_NOTE_MARK", "SRC_CAPTION_MARK", "SRC_TAIL_MARK"]
+        let data = NSMutableData()
+        let writer = try unwrap(CGImageDestinationCreateWithData(data, UTType.jpeg.identifier as CFString, 1, nil), "照片")
+        CGImageDestinationAddImage(writer, makeNoiseImage(width: 480, height: 320, opaque: true), [
+            kCGImageDestinationLossyCompressionQuality: 0.9, kCGImagePropertyOrientation: 6,
+            kCGImagePropertyGPSDictionary: [kCGImagePropertyGPSLatitude: 31.2, kCGImagePropertyGPSLatitudeRef: "N",
+                                            kCGImagePropertyGPSLongitude: 121.4, kCGImagePropertyGPSLongitudeRef: "E"],
+            kCGImagePropertyTIFFDictionary: [kCGImagePropertyTIFFArtist: marks[0]],
+            kCGImagePropertyExifDictionary: [kCGImagePropertyExifUserComment: marks[1]],
+            kCGImagePropertyIPTCDictionary: [kCGImagePropertyIPTCCaptionAbstract: marks[2]]
+        ] as [CFString: Any] as CFDictionary)
+        try check(CGImageDestinationFinalize(writer), "写入照片")
+        // 手机会在正片之后附加缩略图或视频，里面也可能有位置
+        try (data as Data + Data(marks[3].utf8)).write(to: photo)
+        let original = try Data(contentsOf: photo)
+        for mark in marks { try check(original.range(of: Data(mark.utf8)) != nil, "样本带有 \(mark)") }
+
+        let url = folder.appendingPathComponent("成品.pdf")
+        let result = try DeliveryExporter.export([deliveryInput(photo)], to: url, parentIdentity: FileIdentity.read(folder),
+                                                 maxBytes: nil, compress: false) { _ in }
+        try check(!result.compressed, "清理信息不算压缩")
+        let pdf = try Data(contentsOf: url)
+        for mark in marks + ["Exif\0", "http://ns.adobe.com/xap", "Photoshop 3.0"] {
+            try check(pdf.range(of: Data(mark.utf8)) == nil, "成品不含 \(mark)")
+        }
+        try checkEqual(pdfPageWidths(url), [320], "清理后方向不丢")
+        // 取出嵌入的 JPEG，解码结果应和原件逐像素相同
+        let start = try unwrap(pdf.range(of: Data([0xFF, 0xD8, 0xFF])), "嵌入的 JPEG").lowerBound
+        func pixels(_ data: Data) throws -> Data {
+            let source = try unwrap(CGImageSourceCreateWithData(data as CFData, nil), "解码")
+            try check(CGImageSourceCopyPropertiesAtIndex(source, 0, nil).map { ($0 as NSDictionary)[kCGImagePropertyGPSDictionary] == nil } == true
+                      || data == original, "没有位置")
+            return try unwrap(CGImageSourceCreateImageAtIndex(source, 0, nil)?.dataProvider?.data, "像素") as Data
+        }
+        try checkEqual(try pixels(Data(pdf[start...])), try pixels(original), "无损清理")
+        try checkEqual(try Data(contentsOf: photo), original, "原件保留全部信息")
+    }
+
+    // MARK: - 页序与取消
+
+    private static func testDeliveryPageOrder() throws {
+        let folder = try makeDir("交付页序")
+        let pages = try (1...3).map { number -> PDFPage in
+            let photo = folder.appendingPathComponent("\(number).jpg")
+            try writeImage(makeDeliveryScan(number, width: 900, height: 1200), to: photo, type: .jpeg, quality: 0.85)
+            let single = folder.appendingPathComponent("\(number).pdf")
+            _ = try DeliveryExporter.export([deliveryInput(photo)], to: single, parentIdentity: FileIdentity.read(folder),
+                                            maxBytes: nil, compress: false) { _ in }
+            return try unwrap(PDFDocument(url: single)?.page(at: 0), "扫描页")
+        }
+        func save(_ order: [Int], _ name: String) throws -> URL {
+            let document = PDFDocument()
+            for index in order { document.insert(try unwrap(pages[index].copy() as? PDFPage, "复制页"), at: document.pageCount) }
+            let url = folder.appendingPathComponent(name)
+            try check(document.write(to: url), "写入扫描件")
+            return url
+        }
+        let original = try save([0, 1, 2], "原序.pdf")
+        try DeliveryExporter.verify(save([0, 1, 2], "同序.pdf"), against: original)
+        for (order, name) in [([1, 0, 2], "对调"), ([0, 1, 1], "重复"), ([0, 1], "缺页")] {
+            let copy = try save(order, name + ".pdf")
+            do { try DeliveryExporter.verify(copy, against: original) } catch is Problem { continue }
+            throw TestError(message: "版式相同的扫描件\(name)后应当拒绝")
+        }
+    }
+
+    private static func testDeliveryCancel() throws {
+        let folder = try makeDir("交付取消")
+        let target = try makeDir("取消目标")
+        let parent = try FileIdentity.read(target)
+        let destination = target.appendingPathComponent("成品.pdf")
+        let document = folder.appendingPathComponent("长文.pdf")
+        let image = folder.appendingPathComponent("图.png")
+        try makePDF(document, pageWidths: Array(repeating: 120, count: 40))
+        try writeImage(makeNoiseImage(width: 240, height: 160), to: image, type: .png)
+        var asked = 0
+        _ = try deliveryFailure {
+            try DeliveryExporter.export([deliveryInput(document, pages: 40)], to: destination, parentIdentity: parent,
+                                        maxBytes: nil, compress: false, isCancelled: { asked += 1; return asked > 20 }) { _ in }
+        }
+        try check(asked == 21, "长文档读到一半就能取消")
+        try makePDF(document, pageWidths: [120, 130])
+        let inputs = try [deliveryInput(document, pages: 2), deliveryInput(image)]
+        func entries() throws -> [String] { try FileManager.default.contentsOfDirectory(atPath: target.path) }
+
+        // 数出整个过程的检查次数，再依次停在每一处
+        var total = 0
+        var published = 0
+        let limit: Int64 = 60_000
+        _ = try DeliveryExporter.export(inputs, to: destination, parentIdentity: parent, maxBytes: limit, compress: true,
+                                        isCancelled: { total += 1; return false },
+                                        beforePublish: {
+            published += 1
+            try check(!FileManager.default.fileExists(atPath: destination.path), "回调时尚未发布")
+            try checkEqual(hiddenRenameTemps(in: target).count, 1, "回调时成品已写好")
+        }, progress: { _ in })
+        try checkEqual(published, 1, "多档尝试只在发布前回调一次")
+        try check(total > 12, "逐项、逐档和写盘前后都检查取消")
+        try FileManager.default.removeItem(at: destination)
+        for stop in 1...total {
+            var count = 0
+            let problem = try deliveryFailure {
+                try DeliveryExporter.export(inputs, to: destination, parentIdentity: parent, maxBytes: limit, compress: true,
+                                            isCancelled: { count += 1; return count >= stop },
+                                            beforePublish: { throw TestError(message: "取消后不应发布") }, progress: { _ in })
+            }
+            try checkEqual(problem.reason, L10n.text("已取消导出，没有生成文件"))
+            try checkEqual(try entries(), [], "第 \(stop) 处取消不留文件")
+        }
+
+        // 回调的错误说的是原件，不能换成目标文件夹的说明
+        for refusal in [Problem.gone, .noPermission] {
+            let problem = try deliveryFailure {
+                try DeliveryExporter.export(inputs, to: destination, parentIdentity: parent, maxBytes: nil, compress: false,
+                                            beforePublish: { throw refusal }) { _ in }
+            }
+            try checkEqual(problem, refusal, "回调错误原样传出")
+            try checkEqual(try entries(), [], "拒绝发布不留文件")
+        }
+        _ = try deliveryFailure {
+            try DeliveryExporter.export(inputs, to: destination, parentIdentity: parent, maxBytes: 100, compress: true,
+                                        beforePublish: { throw TestError(message: "超限不应走到发布") }) { _ in }
+        }
     }
 
     private static func deliveryFailure(_ action: () throws -> DeliveryExport) throws -> Problem {
