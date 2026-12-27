@@ -53,6 +53,7 @@ enum QuickKey: String, CaseIterable {
 enum PendingPreview: Equatable {
     case key(QuickKey)
     case search(String)
+    case delivery
 }
 
 /// 没读到访达选中项的原因。哪一种都不能当成「空白处」。

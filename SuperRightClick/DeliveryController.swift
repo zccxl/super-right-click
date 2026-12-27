@@ -1,0 +1,199 @@
+import AppKit
+
+/// 同一进程的所有入口共用一份清单。状态只在主线程更新，检查和合成都使用值快照。
+final class DeliveryController {
+    static let shared = DeliveryController()
+
+    private var state = DeliveryViewState()
+    private var previousReceipt: DeliveryReceipt?
+    private var waiting: [DeliveryItem] = []
+    private lazy var window = DeliveryWindow { [weak self] action in self?.handle(action) }
+
+    var summary: String? {
+        let review = state.review
+        if state.busy { return L10n.text("处理中…") }
+        guard !review.rows.isEmpty else { return nil }
+        if review.missingCount > 0 { return L10n.text("缺 %@ 项", review.missingCount) }
+        if review.rows.contains(where: { $0.error != nil }) { return L10n.text("待核对") }
+        return L10n.text("%@ 项 · %@ 页", review.rows.count, review.pageCount)
+    }
+
+    var panelSummary: String? {
+        summary.map { state.fileName + "  ·  " + $0 }
+    }
+
+    func open(_ urls: [URL], selected: [FileSelection]?) {
+        if urls.isEmpty {
+            render()
+        } else {
+            // 另一个目录的右键请求可能恰好到达导出期间。先保留本次选区，导出完成再加入。
+            waiting += newItems(urls, selected: selected)
+            if !state.busy { check(state.review.items) }
+        }
+        window.show()
+    }
+
+    private func newItems(_ urls: [URL], selected: [FileSelection]? = nil) -> [DeliveryItem] {
+        urls.enumerated().map { index, url in
+            DeliveryItem(label: url.deletingPathExtension().lastPathComponent, url: url,
+                         expected: selected?[index].identity)
+        }
+    }
+
+    private func handle(_ action: DeliveryAction) {
+        guard !state.busy else { return }
+        var items = state.review.items
+        switch action {
+        case .append(let urls):
+            items += newItems(urls)
+        case .fileName(let value):
+            state.fileName = value
+            return
+        case .limitMB(let value):
+            state.limitMB = value
+            return
+        case .compress(let value):
+            state.compress = value
+            return
+        case .reveal(let url):
+            NSWorkspace.shared.activateFileViewerSelecting([url])
+            return
+        case .addRequirement:
+            items.append(DeliveryItem(label: L10n.text("材料 %@", items.count + 1)))
+        case .rename(let id, let text):
+            guard let index = items.firstIndex(where: { $0.id == id }) else { return }
+            let label = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if label.isEmpty { return render() }
+            state.review.rows[index].item.label = label
+            return
+        case .include(let id, let included):
+            guard let index = items.firstIndex(where: { $0.id == id }) else { return }
+            items[index].included = included
+        case .required(let id, let required):
+            guard let index = items.firstIndex(where: { $0.id == id }) else { return }
+            items[index].required = required
+        case .replace(let id, let url):
+            guard let index = items.firstIndex(where: { $0.id == id }) else { return }
+            items[index].replace(with: url)
+        case .move(let id, let offset):
+            guard offset == -1 || offset == 1, let index = items.firstIndex(where: { $0.id == id }),
+                  items.indices.contains(index + offset) else { return }
+            items.swapAt(index, index + offset)
+        case .remove(let id):
+            items.removeAll { $0.id == id }
+        case .resetFiles:
+            for index in items.indices { items[index].replace(with: nil) }
+            state.receipt = nil
+            previousReceipt = nil
+        case .clear:
+            state = DeliveryViewState()
+            previousReceipt = nil
+            return render()
+        case .check:
+            break
+        case .export(let folder):
+            return export(to: folder)
+        case .undo:
+            return undo()
+        }
+        check(items)
+    }
+
+    private func check(_ existing: [DeliveryItem], priorError: String? = nil) {
+        let items = existing + waiting
+        waiting.removeAll()
+        let previous = state.receipt?.review
+        begin(L10n.text("正在检查材料…"))
+        DispatchQueue.global(qos: .userInitiated).async {
+            let review = DeliveryInspector.inspect(items, previous: previous)
+            DispatchQueue.main.async {
+                self.state.review = review
+                self.finish(priorError ?? "", isError: priorError != nil)
+            }
+        }
+    }
+
+    private func export(to folder: URL) {
+        do {
+            let plan = try DeliveryPlan(state)
+            begin(L10n.text("正在核对并导出交付清单"))
+            ActionServer.shared.exportDelivery(state, plan: plan, into: folder) { review, result in
+                self.state.review = review
+                switch result {
+                case .failure(let problem):
+                    self.finish(problem.reason, isError: true)
+                case .success(let receipt):
+                    self.previousReceipt = self.state.receipt
+                    self.state.receipt = receipt
+                    self.state.fileName = plan.nextFileName
+                    self.finish(self.resultMessage(receipt))
+                }
+            }
+        } catch {
+            finish(Problem(error).reason, isError: true)
+        }
+    }
+
+    private func resultMessage(_ receipt: DeliveryReceipt) -> String {
+        let name = receipt.url.lastPathComponent
+        guard let old = previousReceipt else { return L10n.text("已导出「%@」", name) }
+        let delta = receipt.bytes - old.bytes
+        let size = ByteCountFormatter.string(fromByteCount: abs(delta), countStyle: .file)
+        let sign = delta < 0 ? "−" : "+"
+        return L10n.text("已另存「%@」 · %@ → %@ 页 · %@", name, old.pageCount, receipt.pageCount, sign + size)
+    }
+
+    private func undo() {
+        guard let id = state.receipt?.undoID, state.canUndo else { return }
+        begin(L10n.text("正在撤销"))
+        ActionServer.shared.performUndo(expectedID: id) { result in
+            switch result {
+            case .success(let message): self.finish(message)
+            case .failure(let problem): self.finish(problem.reason, isError: true)
+            }
+        }
+    }
+
+    /// 菜单、浮层和清单窗口都能撤销，只有同一笔操作会使清单回到上一版。
+    func didUndo(_ id: String) {
+        guard state.receipt?.undoID == id else { return }
+        let removed = state.receipt?.url.lastPathComponent
+        state.receipt = previousReceipt
+        previousReceipt = nil
+        if let removed { state.fileName = removed }
+        if !state.busy { finish(L10n.text("已撤销本次导出")) }
+    }
+
+    func refreshUndo() {
+        guard !state.busy, state.receipt != nil, canUndo != state.canUndo else { return }
+        render()
+    }
+
+    private var canUndo: Bool {
+        guard let id = state.receipt?.undoID else { return false }
+        return UndoCenter.shared.current?.id == id
+    }
+
+    private func begin(_ message: String) {
+        state.busy = true
+        state.message = message
+        state.isError = false
+        render()
+    }
+
+    private func finish(_ message: String = "", isError: Bool = false) {
+        state.busy = false
+        state.message = message
+        state.isError = isError
+        if !waiting.isEmpty {
+            check(state.review.items, priorError: isError ? message : nil)
+        } else {
+            render()
+        }
+    }
+
+    private func render() {
+        state.canUndo = canUndo
+        window.render(state)
+    }
+}

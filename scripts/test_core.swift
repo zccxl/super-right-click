@@ -28,6 +28,8 @@ enum TestCore {
 
     static func testEnglish() throws {
         try checkEqual(L10n.text("检查更新…"), "Check for Updates…")
+        try checkEqual(DeliveryViewState().fileName, "Submission.pdf")
+        try checkEqual(MenuCatalog.name(of: "delivery"), "Delivery Checklist")
         try checkEqual(L10n.text("发现新版本 %@", "3.2.0"), "Version 3.2.0 is available")
         try check(!L10n.isChinese && L10n.text("复制路径") == "Copy Path", "English resources missing")
         var saved = ConfigStore.makeDefault()
@@ -121,6 +123,9 @@ enum TestCore {
         run("目录删除、身份核验与撤销恢复", testFileSafetyFixes)
         run("剪切批次、选区与小体积同步", testActionState)
         run("多帧图片、预估、PDF 与改名重试", testMediaFixes)
+        run("交付清单预检、缺件与换件", testDeliveryReview)
+        run("交付清单混排、体积与独占导出", testDeliveryExport)
+        run("跨目录补件、两版导出、撤销和编辑保护", testDeliveryFlow)
         if CommandLine.arguments.contains("--include-system-trash") {
             run("系统废纸篓移回", testSystemTrash)
         }
@@ -1309,6 +1314,15 @@ enum TestCore {
         let media = actions("media", mixed)
         try checkEqual(media.first?.urls, [urls[0], urls[4]])
         try checkEqual(media.last?.urls, [urls[1], urls[3]])
+        let delivery = actions("delivery", mixed)
+        try checkEqual(delivery.first?.kind, .delivery)
+        try checkEqual(delivery.first?.urls, mixed.selection, "清单保留选区原顺序并提示无法处理的项目")
+        let background = MenuContext(scene: .background, config: config, folder: dir)
+        try checkEqual(actions("delivery", background).first?.urls, [], "空白处打开当前清单")
+        try check(actions("delivery", single).isEmpty, "纯文件夹选区隐藏加入入口")
+        let old = try JSONDecoder().decode(AppConfig.self, from: Data(#"{"modules":{"media":false},"moduleOrder":["media","newFile"]}"#.utf8))
+        try check(!old.modules.media && old.modules.delivery, "旧配置补齐独立清单开关")
+        try checkEqual(old.moduleOrder.filter { $0 == "delivery" }.count, 1)
         try checkEqual(actions("compress", mixed).last?.urls, [urls[2]])
         let multipleParents = context([selected, similar.appendingPathComponent("other.jpg")])
         try checkEqual(actions("moveTo", multipleParents).compactMap(\.payload), [dir.path, similar.path])

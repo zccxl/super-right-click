@@ -60,6 +60,7 @@ final class ActionServer: AppEngineProtocol {
             let result = UndoCenter.shared.undo(expectedID: expectedID)
             DispatchQueue.main.async {
                 defer { self.end(id) }
+                if case .success = result { DeliveryController.shared.didUndo(expectedID) }
                 self.onStateChanged?()
                 if let completion {
                     completion(result)
@@ -291,6 +292,10 @@ final class ActionServer: AppEngineProtocol {
         case .batchRename: openBatchRename(urls: urls)
         case .convertImages: convertImages(urls, payload: action.payload)
         case .mergePDFs: mergePDFs(urls)
+        case .delivery:
+            let selection = selections.lookup(action.selectionID)
+            let bound = selection?.matches(urls) == true ? selection?.files : nil
+            DeliveryController.shared.open(urls, selected: bound)
         case .undo: performUndo(expectedID: action.payload, completion: nil)
         }
     }
@@ -966,6 +971,28 @@ final class ActionServer: AppEngineProtocol {
             notice.detail = [notice.detail, skipDetail].compactMap { $0 }.joined(separator: "\n")
         }
         show(notice)
+    }
+
+    func exportDelivery(_ state: DeliveryViewState, plan: DeliveryPlan, into folder: URL,
+                        completion: @escaping (DeliveryReview, Result<DeliveryReceipt, Problem>) -> Void) {
+        inBackgroundWithProgress(L10n.text("正在核对并导出交付清单")) { progress in
+            var review = state.review
+            do {
+                let parent = try FileIdentity.read(folder)
+                review = DeliveryInspector.inspect(review.items, previous: state.receipt?.review)
+                let output = try plan.export(review, into: folder, parent: parent, progress: progress)
+                let receipt = review.receipt(for: output, undo: .shared)
+                return (review, Result<DeliveryReceipt, Problem>.success(receipt))
+            } catch {
+                return (review, .failure(Problem(error)))
+            }
+        } then: { review, result in
+            completion(review, result)
+            if case .success(let receipt) = result {
+                let notice = Notice(kind: .success, title: L10n.text("已导出「%@」", receipt.url.lastPathComponent))
+                self.show(self.undoable(notice, id: receipt.undoID))
+            }
+        }
     }
 
     private func mergePDFs(_ urls: [URL]) {

@@ -115,6 +115,7 @@ enum MenuCatalog {
         case "openEditor": return L10n.text("用编辑器打开")
         case "batchRename": return L10n.text("批量改名")
         case "media": return L10n.text("图片和 PDF")
+        case "delivery": return L10n.text("交付清单")
         case "compress": return L10n.text("压缩 / 解压")
         case "copyFile": return L10n.text("复制文件")
         case "moveTo": return L10n.text("移动到")
@@ -131,7 +132,7 @@ enum MenuCatalog {
     /// 这项功能会不会出现在这种场合的菜单里
     static func appears(_ module: String, in scene: MenuScene) -> Bool {
         switch module {
-        case "newFile", "openTerminal", "openEditor", "cutPaste", "undo", "tools": return true
+        case "newFile", "openTerminal", "openEditor", "cutPaste", "undo", "tools", "delivery": return true
         case "quickFolders": return scene == .background
         default: return scene == .items
         }
@@ -146,6 +147,12 @@ enum MenuCatalog {
         case "openEditor": return openEditor(context)
         case "batchRename": return batchRename(context)
         case "media": return media(context)
+        case "delivery":
+            let add = !context.selection.isEmpty
+            guard !add || !context.media.images.isEmpty || !context.media.pdfs.isEmpty else { return [] }
+            let title = add ? L10n.text("加入交付清单") : L10n.text("打开交付清单…")
+            return [MenuEntry(title, MenuIconFactory.functionIcon("delivery"),
+                              ActionInfo(kind: .delivery, urls: context.selection))]
         case "compress": return compress(context)
         case "copyFile": return copyFile(context)
         case "moveTo": return moveTo(context)

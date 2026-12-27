@@ -427,6 +427,7 @@ private final class QuickPrismPanel: NSPanel {
         switch pendingPreview {
         case .key(let key): return L10n.text("已记下 %@，读取完成后打开", key.rawValue)
         case .search: return L10n.text("已记下搜索，读取完成后打开")
+        case .delivery: return L10n.text("已记下 J，读取完成后打开交付清单")
         case nil: return isReadSlow ? L10n.text("访达响应较慢，仍在等待，按 Esc 取消") : L10n.text("可以先按要打开的功能键")
         }
     }
@@ -458,6 +459,8 @@ private final class QuickPrismPanel: NSPanel {
         }
         if keyCode == 49 {
             remember(.search(""))
+        } else if keyCode == 38 {
+            remember(.delivery)
         } else if let key = QuickKey.from(keyCode: keyCode) {
             executeKey(key, shift: false)
         } else if Self.digitFrom(keyCode: keyCode) != nil || keyCode == 36 || keyCode == 76 {
@@ -504,6 +507,8 @@ private final class QuickPrismPanel: NSPanel {
         case .search(let query):
             searchQuery = query
             enterMode(.search)
+        case .delivery:
+            openDelivery()
         case nil:
             break
         }
@@ -725,6 +730,22 @@ private final class QuickPrismPanel: NSPanel {
         gridContainer = grid
         container.addArrangedSubview(grid)
         container.setCustomSpacing(11, after: grid)
+
+        if hasDeliveryFiles || DeliveryController.shared.summary != nil {
+            let title = hasDeliveryFiles ? L10n.text("加入交付清单") : L10n.text("打开交付清单…")
+            let button = PrismButton(title: "J   " + title, target: self, action: #selector(openDelivery))
+            let detail = NSTextField(labelWithString: DeliveryController.shared.panelSummary ?? L10n.text("PDF 与图片可混排"))
+            detail.font = .systemFont(ofSize: 11.5, weight: .medium)
+            detail.textColor = PrismStyle.muted(dark: dark)
+            detail.lineBreakMode = .byTruncatingMiddle
+            detail.alignment = .right
+            detail.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            let row = NSStackView(views: [button, detail])
+            row.spacing = 10
+            row.widthAnchor.constraint(equalToConstant: contentW).isActive = true
+            container.addArrangedSubview(row)
+            container.setCustomSpacing(8, after: row)
+        }
 
         // 4. 底部状态栏（1pt 分隔线 + 31pt）
         let footer = buildRootFooter(dark: dark, width: contentW)
@@ -2206,6 +2227,18 @@ private final class QuickPrismPanel: NSPanel {
         ActionServer.shared.perform(ActionInfo(kind: .mergePDFs, urls: ordered))
     }
 
+    private var hasDeliveryFiles: Bool {
+        !context.images.isEmpty || !context.pdfs.isEmpty
+    }
+
+    @objc private func openDelivery() {
+        if context.isLoading { return remember(.delivery) }
+        let urls = hasDeliveryFiles ? context.selection : []
+        let action = ActionInfo(kind: .delivery, urls: urls, selectionID: context.selectionID)
+        onDismiss()
+        ActionServer.shared.perform(action)
+    }
+
     // MARK: - 内联视图 6：空格自绘搜索（不用 NSTextField，零丢字、支持拼音首字母）
 
     private struct SearchEntry {
@@ -2254,6 +2287,13 @@ private final class QuickPrismPanel: NSPanel {
         }
 
         // 额外小工具与高危动作
+        list.append(SearchEntry(
+            id: "delivery", iconID: "delivery",
+            title: hasDeliveryFiles ? L10n.text("加入交付清单") : L10n.text("打开交付清单…"),
+            shortcut: "J",
+            keywords: "j jfqd jrjfqd jiaofuqingdan jiarujiaofuqingdan checklist delivery packet 交付清单 加入交付清单 材料 pdf",
+            disabledReason: nil, run: { [weak self] in self?.openDelivery() }
+        ))
         let blankReason = context.isBlank ? L10n.text("先在访达里选中文件") : nil
         list.append(SearchEntry(
             id: "name", iconID: "name", title: L10n.text("复制文件名"), shortcut: "↩",
@@ -2715,6 +2755,10 @@ private final class QuickPrismPanel: NSPanel {
             return
         }
 
+        if keyCode == 38, mode == .root {
+            openDelivery()
+            return
+        }
         // 15 键字母与连按（QQ / FF / SS / CC / GG）
         if let qk = QuickKey.from(keyCode: keyCode) {
             switch mode {

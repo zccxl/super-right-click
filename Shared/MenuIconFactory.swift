@@ -121,6 +121,9 @@ enum MenuIconFactory {
         GlyphSpec(id: "photo", title: L10n.text("图片和 PDF"), primary: .violet, accent: .pink,
                   outlinePath: "M1.5 4.5q0-2 2-2h9q2 0 2 2v7q0 2-2 2h-9q-2 0-2-2Z",
                   detailPath: "M2 11l3.3-3.3 3 3 2-2 3.5 3.5M11.6 5.8a1.1 1.1 0 1 1-2.2 0 1.1 1.1 0 0 1 2.2 0Z", filled: true),
+        GlyphSpec(id: "delivery", title: L10n.text("交付清单"), primary: .indigo, accent: .cyan,
+                  outlinePath: "M3 1.5h8l2 2v11H3Z",
+                  detailPath: "M5 6l1 1 1.7-2M9 6h2M5 10.5l1 1 1.7-2M9 10.5h2", filled: true),
         GlyphSpec(id: "pdf", title: L10n.text("合并为一份 PDF"), primary: .pink, accent: .violet,
                   outlinePath: "M5.5 4.5h6l3 3v7h-9ZM2 11V1.5h8",
                   detailPath: "M10.5 7v5m-2.5-2.5h5", filled: true),
@@ -266,6 +269,7 @@ enum MenuIconFactory {
         case "openEditor": "cursor"
         case "batchRename": "rename"
         case "media": "photo"
+        case "delivery": "delivery"
         case "compress": "zip"
         case "copyFile": "copy"
         case "moveTo": "move"

@@ -32,6 +32,7 @@ final class UndoCenter {
         case extract
         case convertImages
         case mergePDFs
+        case delivery
         case newFile
     }
 
@@ -316,6 +317,8 @@ final class UndoCenter {
             return L10n.text("已撤销图片处理，回收了 %@ 项", removed)
         case .mergePDFs:
             return removed == 1 ? L10n.text("已撤销 PDF 合并，回收了「%@」", name) : L10n.text("已撤销 PDF 合并，回收了 %@ 项", removed)
+        case .delivery:
+            return L10n.text("已撤销导出，回收了「%@」", name)
         case .newFile:
             return removed == 1 ? L10n.text("已撤销新建的「%@」", name) : L10n.text("已撤销新建的 %@ 项", removed)
         }

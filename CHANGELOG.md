@@ -1,5 +1,13 @@
 # 更新记录 · Changelog
 
+## 3.2.0 · 开发版 / Unreleased
+
+- 新增交付清单。通过访达右键、快捷面板 `J` 或菜单栏跨目录收集 PDF 和图片，检查缺件与重复项，按顺序导出。换件时比较页码与大小，另存新版后可撤销本次导出。
+- 3.1.3 安全与性能修复同步纳入。文件夹和包改用废纸篓，移动、剪切和撤销核对文件与目录身份。批量改名保留失败项的原序号，图片处理识别多帧和多页文件。
+- 优化大选区的访达读取和剪切状态同步、慢目录查询、PDF 调序和图片预估。
+
+Collect PDFs and images from multiple Finder folders with the Delivery Checklist, review missing documents and revisions, and export a size-checked PDF. This build includes the 3.1.3 file safety and responsiveness fixes, including identity checks for file actions, retryable batch renames, and faster selection, PDF and image previews.
+
 ## 3.1.2 · 2026-12-27
 
 - 优化访达右键菜单和快捷面板对大批量选区的处理。扩展按菜单回收旧动作，减少保留的文件路径。

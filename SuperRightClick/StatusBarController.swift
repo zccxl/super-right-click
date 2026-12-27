@@ -54,6 +54,7 @@ final class StatusBarController: NSObject {
 
         ActionServer.shared.onStateChanged = { [weak self] in
             DispatchQueue.main.async {
+                DeliveryController.shared.refreshUndo()
                 self?.refreshIcon()
                 self?.popoverPanel?.reloadState()
             }
@@ -401,6 +402,18 @@ private final class StatusPopoverPanel: NSPanel {
             onActivate: onOpenQuickPanel
         )
         addRow(summonRow, width: contentW)
+
+        let delivery = StatusActionRow(
+            icon: MenuIconFactory.functionIcon("delivery"),
+            title: L10n.text("交付清单"),
+            trailing: DeliveryController.shared.summary,
+            enabled: true,
+            onActivate: { [onDismiss] in
+                onDismiss()
+                ActionServer.shared.perform(ActionInfo(kind: .delivery))
+            }
+        )
+        addRow(delivery, width: contentW)
 
         // 5. 设置…
         let settingsRow = StatusActionRow(

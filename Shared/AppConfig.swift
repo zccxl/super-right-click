@@ -255,6 +255,7 @@ struct ModuleToggles: Codable, Equatable {
     var openEditor = true
     var batchRename = true
     var media = true
+    var delivery = true
     var moveTo = true
     var copyTo = true
     var cutPaste = true
@@ -267,14 +268,14 @@ struct ModuleToggles: Codable, Equatable {
 
     /// 全部功能键的规范顺序（moduleOrder 的兜底/补齐基准）
     static let canonicalOrder = [
-        "newFile", "openTerminal", "openEditor", "batchRename", "media",
+        "newFile", "openTerminal", "openEditor", "batchRename", "media", "delivery",
         "compress", "copyFile", "moveTo", "copyTo", "cutPaste",
         "undo", "delete", "quickFolders", "tools",
     ]
 
     private static let keyPaths: [String: WritableKeyPath<ModuleToggles, Bool>] = [
         "newFile": \.newFile, "openTerminal": \.openTerminal, "openEditor": \.openEditor,
-        "batchRename": \.batchRename, "media": \.media,
+        "batchRename": \.batchRename, "media": \.media, "delivery": \.delivery,
         "moveTo": \.moveTo, "copyTo": \.copyTo, "cutPaste": \.cutPaste, "tools": \.tools,
         "quickFolders": \.quickFolders, "compress": \.compress, "copyFile": \.copyFile,
         "undo": \.undo, "delete": \.delete,

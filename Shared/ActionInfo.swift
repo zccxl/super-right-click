@@ -24,6 +24,7 @@ enum ActionKind: String, Codable {
     case batchRename       // urls: 选中项 → 打开批量改名工作台
     case convertImages     // payload: JSON(ImageConvertRequest), urls: 图片文件
     case mergePDFs         // urls: 按合并顺序排列的 PDF 文件
+    case delivery          // 有选区时追加到当前交付清单，空选区重新打开
     case undo              // 撤销上一步可撤销操作
 }
 
