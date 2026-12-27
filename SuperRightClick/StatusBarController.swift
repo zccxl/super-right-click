@@ -55,6 +55,7 @@ final class StatusBarController: NSObject {
         ActionServer.shared.onStateChanged = { [weak self] in
             DispatchQueue.main.async {
                 DeliveryController.shared.refreshUndo()
+                SplitDeliveryController.shared.refreshUndo()
                 self?.refreshIcon()
                 self?.popoverPanel?.reloadState()
             }

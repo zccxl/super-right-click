@@ -1,5 +1,13 @@
 # 更新记录 · Changelog
 
+## 3.4.0 · 开发版 / Unreleased
+
+- 在交付清单中打开「分件交付」，将同一批材料分配给对外版和内部版。两版可以分别设置顺序、附件、文件名、大小上限和图片压缩。
+- 标为「仅限内部」的材料及其硬链接会阻止对外导出。导出前在本机检查批注、表单、照片定位等信息，对外版有提醒时需要确认。
+- 只生成有变化的版本。每版按 PDF 与附件的实际总大小验收，全部通过后一次保存本批目录。撤销会移走本批成品，保留早先的版本。
+
+Use **Split…** in the Delivery Checklist to prepare external and internal versions from shared files. Each version has its own order, attachments, PDF name, size limit and compression setting. Internal-only files and their hard links block external export. Review local privacy notices before exporting. The app saves changed versions together after checking the actual size of each PDF and its attachments. Undo applies to that batch.
+
 ## 3.3.0 · 开发版 / Unreleased
 
 - 移动、复制和粘贴遇到重名、跨卷或文件变化时可逐项预览，核对目标路径并选择要执行的文件。落盘时独占创建并按批次撤销。

@@ -18,6 +18,7 @@ final class DeliveryWindow: NSObject, NSWindowDelegate, NSTableViewDataSource, N
     private let addReqButton: PrismButton
     private let checkButton: PrismButton
     private let moreButton: PrismButton
+    private let splitButton = PrismButton(title: L10n.text("分件交付…"), style: .neutral)
     private let moreMenu = NSMenu()
     private let resetFilesMenuItem: NSMenuItem
     private let clearMenuItem: NSMenuItem
@@ -261,12 +262,12 @@ final class DeliveryWindow: NSObject, NSWindowDelegate, NSTableViewDataSource, N
         titleCol.translatesAutoresizingMaskIntoConstraints = false
 
         moreButton.toolTip = L10n.text("清空文件引用或清空清单")
-        let actions = NSStackView(views: [addFilesButton, addReqButton, checkButton, moreButton])
+        let actions = NSStackView(views: [addFilesButton, addReqButton, checkButton, splitButton, moreButton])
         actions.orientation = .horizontal
         actions.alignment = .centerY
         actions.spacing = 7
         actions.translatesAutoresizingMaskIntoConstraints = false
-        for button in [addFilesButton, addReqButton, checkButton, moreButton] {
+        for button in [addFilesButton, addReqButton, checkButton, splitButton, moreButton] {
             button.setContentHuggingPriority(.required, for: .horizontal)
             button.setContentCompressionResistancePriority(.required, for: .horizontal)
         }
@@ -712,6 +713,8 @@ final class DeliveryWindow: NSObject, NSWindowDelegate, NSTableViewDataSource, N
 
         checkButton.target = self
         checkButton.action = #selector(checkTapped)
+        splitButton.target = self
+        splitButton.action = #selector(splitTapped)
 
         moreButton.target = self
         moreButton.action = #selector(showMoreMenuTapped)
@@ -1050,6 +1053,7 @@ final class DeliveryWindow: NSObject, NSWindowDelegate, NSTableViewDataSource, N
         addFilesButton.isEnabled = !busy
         addReqButton.isEnabled = !busy
         checkButton.isEnabled = !busy && hasRows
+        splitButton.isEnabled = !busy && hasRows
         let canClear = !busy && (hasRows || state.receipt != nil)
         moreButton.isEnabled = canClear
         resetFilesMenuItem.isEnabled = !busy && state.review.rows.contains(where: { $0.item.url != nil })
@@ -1084,7 +1088,7 @@ final class DeliveryWindow: NSObject, NSWindowDelegate, NSTableViewDataSource, N
         }
 
         for button in [
-            addFilesButton, addReqButton, checkButton, moreButton,
+            addFilesButton, addReqButton, checkButton, splitButton, moreButton,
             emptyAddFilesButton, emptyAddReqButton,
             replaceButton, revealItemButton, removeButton,
             exportButton, cancelExportButton, revealReceiptButton, undoButton,
@@ -1380,6 +1384,12 @@ final class DeliveryWindow: NSObject, NSWindowDelegate, NSTableViewDataSource, N
         onAction(.check)
     }
 
+    @objc private func splitTapped() {
+        guard !state.busy, !state.review.rows.isEmpty else { return }
+        endTextEditingAndCommit()
+        onAction(.split)
+    }
+
     @objc private func showMoreMenuTapped() {
         guard !state.busy else { return }
         endTextEditingAndCommit()
@@ -1585,7 +1595,8 @@ private final class DeliveryHostWindow: NSWindow {
         // 编辑器自行处理回车、中文选词；按住回车也只确认一项。
         if event.type == .keyDown, event.keyCode == 36 || event.keyCode == 76,
            !event.isARepeat, event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty,
-           attachedSheet == nil, !(firstResponder is NSTextView), onConfirmSuggestion?() == true {
+           attachedSheet == nil, !(firstResponder is NSTextView), !(firstResponder is NSTextField),
+           onConfirmSuggestion?() == true {
             return
         }
         super.sendEvent(event)

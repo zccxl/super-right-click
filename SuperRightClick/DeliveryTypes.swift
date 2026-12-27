@@ -115,6 +115,7 @@ enum DeliveryAction {
     case resetFiles
     case clear
     case check
+    case split
     case fileName(String)
     case limitMB(String)
     case compress(Bool)

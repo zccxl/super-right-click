@@ -77,7 +77,7 @@ Copy a few files into an empty folder. Select the copies and press `⌥R`, then 
 
 **One undo record is kept in memory until the app quits.** File identity and change checks can prevent undo when a file has been replaced, edited or moved into a conflicting location. Permanent deletion is irreversible.
 
-### Try 3.3.0 from source
+### Try 3.4.0 from source
 
 **Transfer preview** appears when moving, copying or pasting across volumes, when names collide or when files change. Review both paths and select which items to process. Items skipped during a paste stay in the cut list. If a destination becomes occupied, select it again.
 
@@ -90,7 +90,13 @@ Copy a few files into an empty folder. Select the copies and press `⌥R`, then 
 
 You can cancel an export in progress. Keep PDFs with conflicting form fields separate to preserve their values. Photo pages strip location, author and description metadata. HEIC photos are converted to high-quality JPEGs. Source PDF pages may still contain metadata and annotations.
 
-One checklist stays in memory until the app quits. Choose **More → Reset Files, Keep Requirements** to reuse your list. The system clipboard stays available.
+**Split Delivery** lets you share a cover page with both a client and your team while keeping a quote internal. Click **Split…** in the checklist and select the cover in both **External** and **Internal**. In **Internal**, select the quote and mark it **Internal only**. Remove the quote and any hard links to it from **External** before exporting.
+
+1. Each version includes the files you select. Press Space to toggle a selection and `⌥↑` or `⌥↓` to reorder it. Select **Attachment** to copy an original file with its metadata, which may include authors, locations, Finder comments and download URLs. Each active version needs at least one page in its PDF.
+2. Set a PDF name and size limit for each version. The estimate uses file formats and source sizes. The app checks the actual combined size of the PDF and attachments for each version. Review and acknowledge any privacy notices for the external version.
+3. Choose **Export Changes…** and select a folder. Replacing the shared cover updates both versions. Replacing the quote updates only the internal version. Once all checks pass, the app saves the batch in a new folder. Undo moves that folder to the Trash.
+
+The checklist and split settings stay in memory until the app quits. Choose **More → Reset Files, Keep Requirements** to reuse names, order, assignments and internal restrictions. The system clipboard stays available.
 
 ## Participate
 

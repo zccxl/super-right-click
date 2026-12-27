@@ -64,6 +64,7 @@ final class DeliveryController {
             items[target].version = version
             suggestedSources.remove(suggestion.sourceID)
             items.remove(at: source)
+            return check(items, filling: suggestion)
         case .dismissSuggestion:
             if let current = state.suggestion { suggestedSources.remove(current.sourceID) }
             updateSuggestion()
@@ -87,6 +88,7 @@ final class DeliveryController {
             let label = text.trimmingCharacters(in: .whitespacesAndNewlines)
             if label.isEmpty { return render() }
             state.review.rows[index].item.label = label
+            SplitDeliveryController.shared.synchronize(state.review.items)
             if state.suggestion?.targetID == id {
                 updateSuggestion()
                 render()
@@ -117,7 +119,12 @@ final class DeliveryController {
             suggestedSources.removeAll()
             state = DeliveryViewState()
             previousReceipt = nil
+            SplitDeliveryController.shared.sourcesWillChange()
+            SplitDeliveryController.shared.synchronize([])
             return render()
+        case .split:
+            guard !items.isEmpty else { return }
+            return SplitDeliveryController.shared.show(items)
         case .check:
             break
         case .export(let folder):
@@ -136,11 +143,12 @@ final class DeliveryController {
         state.suggestion = suggestions.first
     }
 
-    private func check(_ existing: [DeliveryItem], priorError: String? = nil) {
+    private func check(_ existing: [DeliveryItem], priorError: String? = nil, filling suggestion: DeliverySuggestion? = nil) {
         let items = existing + waiting
         suggestedSources.formUnion(waiting.map(\.id))
         waiting.removeAll()
         let baseline = state.receipt
+        SplitDeliveryController.shared.sourcesWillChange()
         begin(L10n.text("正在检查材料…"))
         DispatchQueue.global(qos: .userInitiated).async {
             let review = DeliveryInspector.inspect(items, previous: baseline?.review)
@@ -152,6 +160,7 @@ final class DeliveryController {
                     self.state.review = DeliveryInspector.compare(review, previous: self.state.receipt?.review)
                 }
                 self.updateSuggestion()
+                SplitDeliveryController.shared.synchronize(self.state.review.items, filling: suggestion)
                 self.finish(priorError ?? "", isError: priorError != nil)
             }
         }

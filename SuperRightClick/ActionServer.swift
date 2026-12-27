@@ -60,7 +60,10 @@ final class ActionServer: AppEngineProtocol {
             let result = UndoCenter.shared.undo(expectedID: expectedID)
             DispatchQueue.main.async {
                 defer { self.end(id) }
-                if case .success = result { DeliveryController.shared.didUndo(recordID) }
+                if case .success = result {
+                    DeliveryController.shared.didUndo(recordID)
+                    SplitDeliveryController.shared.didUndo(recordID)
+                }
                 self.onStateChanged?()
                 if let completion {
                     completion(result)
@@ -352,10 +355,10 @@ final class ActionServer: AppEngineProtocol {
     }
 
     /// 带进度回调的后台任务：实时更新 runningJobs 与 HUD 进度条。
-    private func inBackgroundWithProgress<T>(_ title: String,
-                                             onProgress: ((Double) -> Void)? = nil,
-                                             _ body: @escaping (@escaping (Double) -> Void) -> T,
-                                             then report: @escaping (T) -> Void) {
+    func inBackgroundWithProgress<T>(_ title: String,
+                                     onProgress: ((Double) -> Void)? = nil,
+                                     _ body: @escaping (@escaping (Double) -> Void) -> T,
+                                     then report: @escaping (T) -> Void) {
         let id = begin(title, delayedNotice: false)
         work.async {
             let activity = ProcessInfo.processInfo.beginActivity(options: .userInitiated, reason: title)

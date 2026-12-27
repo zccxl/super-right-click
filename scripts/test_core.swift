@@ -127,6 +127,9 @@ enum TestCore {
         run("交付清单预检、缺件与换件", testDeliveryReview)
         run("交付清单混排、体积与独占导出", testDeliveryExport)
         run("跨目录补件、两版导出、撤销和编辑保护", testDeliveryFlow)
+        run("分件隐私预检与预算", testSplitPrivacy)
+        run("分件隔离、附件与原子发布", testSplitExport)
+        run("跨版复用、内部限制和按需换版", testSplitReview)
         if CommandLine.arguments.contains("--include-system-trash") {
             run("系统废纸篓移回", testSystemTrash)
         }
