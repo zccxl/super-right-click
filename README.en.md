@@ -8,7 +8,7 @@
 
 Select files in Finder and press **⌥R**. Press `R` to preview a batch rename, `F` to process images or merge PDFs, or `Z` to undo the last supported operation. Common actions also appear in the Finder context menu.
 
-**[Download 3.1.1 for Mac](https://github.com/zccxl/super-right-click/releases/download/v3.1.1/SuperRightClick-3.1.1.dmg)** · [SHA-256 checksum](https://github.com/zccxl/super-right-click/releases/download/v3.1.1/SuperRightClick-3.1.1.dmg.sha256) · [All releases](https://github.com/zccxl/super-right-click/releases)
+**[Download 3.1.2 for Mac](https://github.com/zccxl/super-right-click/releases/download/v3.1.2/SuperRightClick-3.1.2.dmg)** · [SHA-256 checksum](https://github.com/zccxl/super-right-click/releases/download/v3.1.2/SuperRightClick-3.1.2.dmg.sha256) · [All releases](https://github.com/zccxl/super-right-click/releases)
 
 Requires **macOS 14 or later** on Apple Silicon or Intel. Built with Swift, AppKit and SwiftUI. File processing runs locally. The interface follows your system language and supports English and Simplified Chinese.
 
@@ -18,14 +18,14 @@ Requires **macOS 14 or later** on Apple Silicon or Intel. Built with Swift, AppK
 
 [View a still image of the Quick Panel](docs/quick-panel-en.png)
 
-## Install 3.1.1
+## Install 3.1.2
 
 The DMG contains a locally signed app without Apple notarization. You can use the download without a developer account. Some Macs restrict locally signed apps and Finder extensions.
 
 1. Save the DMG and its matching checksum file to the same directory. Open Terminal in that directory, run the following command and check for `OK`.
 
    ```sh
-   shasum -a 256 -c SuperRightClick-3.1.1.dmg.sha256
+   shasum -a 256 -c SuperRightClick-3.1.2.dmg.sha256
    ```
 
 2. Open the DMG, drag SuperRightClick to Applications, eject the image and launch it from Applications. When upgrading, let file operations finish and quit the previous version first.
@@ -35,7 +35,7 @@ The DMG contains a locally signed app without Apple notarization. You can use th
 
 ### Check for updates
 
-Choose **Check for Updates…** from the menu bar or open **Settings → General → Software Updates**. Automatic checks are off by default. When enabled, the app checks GitHub for stable releases at most once every 24 hours. A dot on the menu bar icon signals an update. You can read the notes, defer the reminder, skip a version or open GitHub to download it. If you’re on 3.1.0, install 3.1.1 manually as described above.
+In 3.1.1 and later, choose **Check for Updates…** from the menu bar or open **Settings → General → Software Updates**. Automatic checks are off by default. When enabled, the app checks GitHub for stable releases at most once every 24 hours. A dot on the menu bar icon signals an update. You can read the notes, defer the reminder, skip a version or choose **Download on GitHub** to install the update manually. If you’re on 3.1.0, follow the steps above to install 3.1.2 directly.
 
 ### Build from source
 
