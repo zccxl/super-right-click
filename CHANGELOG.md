@@ -1,5 +1,12 @@
 # 更新记录 · Changelog
 
+## 3.3.0 · 开发版 / Unreleased
+
+- 移动、复制和粘贴遇到重名、跨卷或文件变化时可逐项预览，核对目标路径并选择要执行的文件。落盘时独占创建并按批次撤销。
+- 交付清单支持拖放换件、行间插入和同名补件建议。换件后可直接查看页码变化。
+
+Preview conflicts, cross-volume transfers and changed items before moving, copying or pasting. Drop files onto checklist rows to replace them, insert between rows and confirm matches for missing documents.
+
 ## 3.2.1 · 开发版 / Unreleased
 
 - 跨卷移动在发布副本前后核对文件，成功后将原件移到源卷废纸篓。检测到并发改动时保留原件，提示核对两处文件。目录复制会复核子项，移动、复制、剪切和移到废纸篓会拦截父子重叠选区。

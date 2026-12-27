@@ -8,6 +8,7 @@ final class DeliveryController {
     private var previousReceipt: DeliveryReceipt?
     private var exporting: DeliveryCancellation?
     private var waiting: [DeliveryItem] = []
+    private var suggestedSources = Set<UUID>()
     private lazy var window = DeliveryWindow { [weak self] action in self?.handle(action) }
 
     var summary: String? {
@@ -50,6 +51,23 @@ final class DeliveryController {
         switch action {
         case .append(let urls):
             items += newItems(urls)
+        case .insert(let index, let urls):
+            guard !urls.isEmpty, (0...items.count).contains(index) else { return }
+            items.insert(contentsOf: newItems(urls), at: index)
+        case .acceptSuggestion:
+            guard let suggestion = state.suggestion,
+                  let target = items.firstIndex(where: { $0.id == suggestion.targetID && $0.url == nil }),
+                  let source = items.firstIndex(where: { $0.id == suggestion.sourceID }),
+                  let url = items[source].url, let version = items[source].version else { return }
+            items[target].url = url
+            items[target].expected = items[source].expected
+            items[target].version = version
+            suggestedSources.remove(suggestion.sourceID)
+            items.remove(at: source)
+        case .dismissSuggestion:
+            if let current = state.suggestion { suggestedSources.remove(current.sourceID) }
+            updateSuggestion()
+            return render()
         case .fileName(let value):
             state.fileName = value
             return
@@ -69,6 +87,10 @@ final class DeliveryController {
             let label = text.trimmingCharacters(in: .whitespacesAndNewlines)
             if label.isEmpty { return render() }
             state.review.rows[index].item.label = label
+            if state.suggestion?.targetID == id {
+                updateSuggestion()
+                render()
+            }
             return
         case .include(let id, let included):
             guard let index = items.firstIndex(where: { $0.id == id }) else { return }
@@ -78,6 +100,7 @@ final class DeliveryController {
             items[index].required = required
         case .replace(let id, let url):
             guard let index = items.firstIndex(where: { $0.id == id }) else { return }
+            suggestedSources.remove(id)
             items[index].replace(with: url)
         case .move(let id, let offset):
             guard offset == -1 || offset == 1, let index = items.firstIndex(where: { $0.id == id }),
@@ -86,10 +109,12 @@ final class DeliveryController {
         case .remove(let id):
             items.removeAll { $0.id == id }
         case .resetFiles:
+            suggestedSources.removeAll()
             for index in items.indices { items[index].replace(with: nil) }
             state.receipt = nil
             previousReceipt = nil
         case .clear:
+            suggestedSources.removeAll()
             state = DeliveryViewState()
             previousReceipt = nil
             return render()
@@ -105,8 +130,15 @@ final class DeliveryController {
         check(items)
     }
 
+    private func updateSuggestion() {
+        let suggestions = DeliverySuggestion.matches(in: state.review.rows, added: suggestedSources)
+        suggestedSources = Set(suggestions.map(\.sourceID))
+        state.suggestion = suggestions.first
+    }
+
     private func check(_ existing: [DeliveryItem], priorError: String? = nil) {
         let items = existing + waiting
+        suggestedSources.formUnion(waiting.map(\.id))
         waiting.removeAll()
         let baseline = state.receipt
         begin(L10n.text("正在检查材料…"))
@@ -119,6 +151,7 @@ final class DeliveryController {
                 } else {
                     self.state.review = DeliveryInspector.compare(review, previous: self.state.receipt?.review)
                 }
+                self.updateSuggestion()
                 self.finish(priorError ?? "", isError: priorError != nil)
             }
         }

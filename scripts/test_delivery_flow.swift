@@ -10,6 +10,18 @@ extension TestCore {
         try makePDF(form, pageWidths: [201, 203])
         try makePDF(revised, pageWidths: [211, 213, 215])
         try writeImage(makeAlphaImage(), to: photo, type: .png)
+        let placeholder = DeliveryItem(label: "表格")
+        let incoming = DeliveryItem(label: "表格", url: form)
+        let otherSource = DeliveryItem(label: "表格", url: revised)
+        func suggested(_ items: [DeliveryItem]) -> [DeliverySuggestion] {
+            let rows = DeliveryInspector.inspect(items, previous: nil).rows
+            return DeliverySuggestion.matches(in: rows, added: [incoming.id, otherSource.id])
+        }
+        let suggestion = suggested([placeholder, incoming])
+        try check(suggestion.first?.targetID == placeholder.id && suggestion.first?.sourceID == incoming.id,
+                  "按文件名匹配一个空缺")
+        try check(suggested([placeholder, incoming, otherSource]).isEmpty, "多份候选时不替用户选择")
+        try check(suggested([placeholder, DeliveryItem(label: "表格"), incoming]).isEmpty, "多个空位时不误补")
         let originals = [form, revised, photo]
         let data = try originals.map { try Data(contentsOf: $0) }
         let parent = try FileIdentity.read(folder)

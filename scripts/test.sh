@@ -17,12 +17,12 @@ swiftc -parse-as-library -swift-version 5 -D CORE_TESTS -o "$test_dir/test_core"
   Shared/MenuCatalog.swift Shared/MenuIconFactory.swift Shared/TemplateContent.swift \
   FinderExtension/MenuActionStore.swift \
   SuperRightClick/CoreContracts.swift SuperRightClick/ActionState.swift SuperRightClick/Archive.swift SuperRightClick/UpdateRelease.swift \
-  SuperRightClick/FileOps.swift SuperRightClick/FinderBridge.swift SuperRightClick/FinderContextReader.swift \
+  SuperRightClick/FileOps.swift SuperRightClick/TransferPlan.swift SuperRightClick/FinderBridge.swift SuperRightClick/FinderContextReader.swift \
   SuperRightClick/Problem.swift SuperRightClick/Shell.swift \
   SuperRightClick/UndoCenter.swift SuperRightClick/MediaOps.swift \
   SuperRightClick/DeliveryTypes.swift SuperRightClick/DeliveryInspector.swift \
   SuperRightClick/DeliveryPlan.swift SuperRightClick/DeliveryExporter.swift \
-  scripts/test_core.swift scripts/test_safety.swift scripts/test_action_state.swift \
+  scripts/test_core.swift scripts/test_safety.swift scripts/test_action_state.swift scripts/test_transfer_plan.swift \
   scripts/test_media_fixes.swift scripts/test_panel_fixes.swift \
   scripts/test_delivery_review.swift scripts/test_delivery_export.swift scripts/test_delivery_flow.swift
 cp -R Shared/en.lproj "$test_dir/"

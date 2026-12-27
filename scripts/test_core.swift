@@ -122,6 +122,7 @@ enum TestCore {
         run("访达菜单选区、目标目录和动作回收", testMenuSelection)
         run("目录删除、身份核验与撤销恢复", testFileSafetyFixes)
         run("剪切批次、选区与小体积同步", testActionState)
+        run("搬运预览、冲突与独占落位", testTransferPlan)
         run("多帧图片、预估、PDF 与改名重试", testMediaFixes)
         run("交付清单预检、缺件与换件", testDeliveryReview)
         run("交付清单混排、体积与独占导出", testDeliveryExport)

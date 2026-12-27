@@ -566,21 +566,59 @@ final class ActionServer: AppEngineProtocol {
 
     // MARK: - 移动 / 复制 / 剪切 / 粘贴
 
+    private var transferWindows: [UUID: TransferWindow] = [:]
+
     private func transfer(_ files: [FileSelection], to folder: URL, _ mode: FileOps.Mode, _ verb: String,
-                          expectedFolder: FileIdentity? = nil,
+                          cutID: String? = nil, expectedFolder: FileIdentity? = nil,
                           confirmedFolder: FolderProbe.Status.Identity? = nil,
-                          then finish: @escaping (TransferReport) -> Void = { _ in }) {
+                          then finish: @escaping (TransferReport?) -> Void = { _ in }) {
+        inBackground(L10n.text("正在核对搬运目标")) {
+            TransferPlan.build(files, to: folder, mode: mode, expectedFolder: expectedFolder,
+                               confirmedFolder: confirmedFolder)
+        } then: { [self] plan in
+            guard plan.needsPreview else {
+                self.executeTransfer(plan, selected: IndexSet(plan.rows.indices), verb: verb, cutID: cutID, finish: finish)
+                return
+            }
+            let id = UUID()
+            let window = TransferWindow(plan: plan, verb: verb) { [weak self] selection in
+                guard let self, self.transferWindows.removeValue(forKey: id) != nil else { return }
+                guard let selection, !selection.isEmpty else { return finish(nil) }
+                self.executeTransfer(plan, selected: selection, verb: verb, cutID: cutID, finish: finish)
+            }
+            self.transferWindows[id] = window
+            window.show()
+        }
+    }
+
+    private func executeTransfer(_ plan: TransferPlan, selected: IndexSet, verb: String, cutID: String?,
+                                 finish: @escaping (TransferReport?) -> Void) {
+        let folder = plan.folder
+        let mode = plan.mode
         inBackground(L10n.text("正在%@到「%@」", verb, folder.lastPathComponent)) {
             var report = TransferReport(verb: verb, folder: folder)
-            let sources = files.map(\.sourceURL)
-            guard !BatchRenamePlan.hasOverlappingSelection(sources) else {
-                report.failed = sources.map { ($0, Problem.overlappingFiles) }
+            // 预览期间可能从另一个菜单开始了新一轮剪切。旧预览只能操作它领取的批次。
+            if let cutID, !self.cuts.isCurrentClaim(cutID) {
+                let reason = Problem(reason: L10n.text("剪切内容已变化，请重新打开菜单或快捷面板"))
+                report.failed = plan.rows.map { ($0.file.sourceURL, reason) }
                 return report
             }
-            let target = expectedFolder ?? FileIdentity.capture(folder)
-            for file in files {
-                let source = URL(fileURLWithPath: file.path, isDirectory: file.identity.isDirectory)
-                guard let target, target.isDirectory, confirmedFolder?.matches(target) != false else {
+            for (index, row) in plan.rows.enumerated() {
+                let file = row.file
+                let source = file.sourceURL
+                if row.alreadyThere {
+                    report.alreadyThere.append(source)
+                    continue
+                }
+                if let issue = row.issue {
+                    report.failed.append((source, issue))
+                    continue
+                }
+                guard selected.contains(index), row.canExecute else {
+                    report.skipped.append(source)
+                    continue
+                }
+                guard let target = plan.target, let destination = row.destination else {
                     report.failed.append((source, Problem(reason: L10n.text("目标文件夹已变化，请重新选择"))))
                     continue
                 }
@@ -596,7 +634,7 @@ final class ActionServer: AppEngineProtocol {
                     }
                 }
                 switch FileOps.transfer(source, into: folder, mode: mode, expected: file.identity,
-                                        expectedFolder: target, onCommit: remember) {
+                                        expectedFolder: target, plannedDestination: destination, onCommit: remember) {
                 case .done(let url):
                     report.done.append(source)
                     if url.lastPathComponent != source.lastPathComponent { report.renamed.append(url) }
@@ -604,7 +642,7 @@ final class ActionServer: AppEngineProtocol {
                     report.alreadyThere.append(source)
                 case .failed(let problem):
                     // 跨卷移动和目录复制必须走快照核验流程，不能在权限失败后绕过它重试。
-                    if problem.isPrivacyBlock, expectedFolder == nil, !problem.isPartialMove,
+                    if problem.isPrivacyBlock, cutID == nil, !plan.needsPreview, !problem.isPartialMove,
                        mode == .move ? file.identity.volume == target.volume : !file.identity.isDirectory,
                        FileIdentity.capture(source)?.sameFile(as: file.identity) == true,
                        FileIdentity.capture(folder)?.sameFile(as: target) == true {
@@ -633,7 +671,7 @@ final class ActionServer: AppEngineProtocol {
             finish(report)
             let undoID = self.recordTransferUndo(report, mode: mode)
             self.show(self.undoable(report.notice, id: undoID))
-            if expectedFolder == nil, !report.done.isEmpty {
+            if cutID == nil, !report.done.isEmpty {
                 self.recordFolderUsage(folder.path, kind: mode == .copy ? .copy : .move)
             }
             if let blocked = report.failed.first(where: { $0.problem.isPrivacyBlock }) {
@@ -694,8 +732,10 @@ final class ActionServer: AppEngineProtocol {
                 self.show(.info, problem.reason)
             case .success(let board):
                 self.transfer(board.files, to: folder, .move, L10n.text("粘贴"),
-                              expectedFolder: target.identity) { report in
-                    let retry = Set(report.failed.filter { $0.problem.canRetryTransfer }.map(\.source.path))
+                              cutID: id, expectedFolder: target.identity) { report in
+                    guard let report else { return self.cuts.release(id) }
+                    var retry = Set(report.failed.filter { $0.problem.canRetryTransfer }.map(\.source.path))
+                    retry.formUnion(report.skipped.map(\.path))
                     let writeJob = self.begin(L10n.text("正在更新剪切记录"))
                     self.cuts.finish(board, retry: retry) { outcome in
                         self.end(writeJob)

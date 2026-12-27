@@ -77,7 +77,11 @@ Copy a few files into an empty folder. Select the copies and press `⌥R`, then 
 
 **One undo record is kept in memory until the app quits.** File identity and change checks can prevent undo when a file has been replaced, edited or moved into a conflicting location. Permanent deletion is irreversible.
 
-### Try the 3.2.1 Delivery Checklist from source
+### Try 3.3.0 from source
+
+**Transfer preview** appears when moving, copying or pasting across volumes, when names collide or when files change. Review both paths and select which items to process. Items skipped during a paste stay in the cut list. If a destination becomes occupied, select it again.
+
+**Delivery Checklist** accepts files dropped on a row to replace a document or between rows to insert one. If a file added from Finder matches a single empty requirement, press Return to fill it or dismiss the suggestion to keep both rows.
 
 1. Select PDFs or still images in Finder. Choose **Add to Delivery Checklist** or press `⌥R`, then `J`. Add more files from other folders. Reopen the window from the menu bar or by right-clicking an empty area in Finder.
 2. Use **Add Requirement** for missing documents. Attach files, adjust the order and check page ranges, duplicates and source folders. Deselect **Include in PDF** to keep a signed original separate.

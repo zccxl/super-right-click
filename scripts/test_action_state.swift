@@ -101,9 +101,14 @@ extension TestCore {
             } catch is Problem {}
             try checkEqual(state.snapshot?.id, first, "无效选区不覆盖原剪切记录")
         }
+        _ = try unwrap(try claim(first), "打开粘贴预览")
+        try check(state.isCurrentClaim(first), "预览期间持有批次")
+        state.release(first)
+        try check(!state.isCurrentClaim(first) && state.snapshot?.id == first, "取消预览保留剪切记录和编号")
         let active = try unwrap(try claim(first), "取得剪切批次")
         try check(try claim(first) == nil, "并发粘贴只能领取一次")
         try save([files[0]])
+        try check(!state.isCurrentClaim(first), "新剪切使旧的粘贴预览失效")
         let second = try unwrap(state.snapshot?.id, "第二批次")
         try finish(active, retry: [])
         try checkEqual(state.snapshot?.id, second, "旧批次完成保留新剪切")

@@ -55,8 +55,39 @@ struct DeliveryReceipt {
     let review: DeliveryReview
 }
 
+/// 只有这次加入的文件和一个空位唯一匹配时，才提出补件建议。
+struct DeliverySuggestion {
+    let targetID: UUID
+    let sourceID: UUID
+    let fileName: String
+    let label: String
+
+    static func matches(in rows: [DeliveryRow], added: Set<UUID>) -> [DeliverySuggestion] {
+        guard !added.isEmpty else { return [] }
+        func key(_ text: String) -> String {
+            text.trimmingCharacters(in: .whitespacesAndNewlines).precomposedStringWithCanonicalMapping.lowercased()
+        }
+        let empty = Dictionary(grouping: rows.filter { $0.item.url == nil }, by: { key($0.item.label) })
+        guard !empty.isEmpty else { return [] }
+        var choices: [DeliverySuggestion] = []
+        var counts: [UUID: Int] = [:]
+        for row in rows where added.contains(row.item.id) {
+            guard let file = row.item.url, row.item.version != nil else { continue }
+            let name = file.lastPathComponent
+            let stem = file.deletingPathExtension().lastPathComponent
+            let candidates = empty[key(name)] ?? empty[key(stem)] ?? []
+            guard candidates.count == 1, let target = candidates.first?.item else { continue }
+            counts[target.id, default: 0] += 1
+            choices.append(DeliverySuggestion(targetID: target.id, sourceID: row.item.id,
+                                              fileName: name, label: target.label))
+        }
+        return choices.filter { counts[$0.targetID] == 1 }
+    }
+}
+
 struct DeliveryViewState {
     var review = DeliveryReview()
+    var suggestion: DeliverySuggestion?
     var fileName = L10n.text("交付材料.pdf")
     var limitMB = "5"
     var compress = true
@@ -71,6 +102,9 @@ struct DeliveryViewState {
 /// 窗口只发送用户意图，文件检查、后台导出和撤销由主程序串接。
 enum DeliveryAction {
     case append([URL])
+    case insert(Int, [URL])
+    case acceptSuggestion
+    case dismissSuggestion
     case addRequirement
     case rename(UUID, String)
     case required(UUID, Bool)

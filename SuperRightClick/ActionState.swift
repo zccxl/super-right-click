@@ -124,6 +124,14 @@ final class CutState {
         }
     }
 
+    func isCurrentClaim(_ id: String) -> Bool {
+        queue.sync { active.contains(id) && snapshot?.id == id && read()?.id.uuidString == id }
+    }
+
+    func release(_ id: String) {
+        queue.async { self.active.remove(id) }
+    }
+
     func finish(_ board: ConfigStore.CutBoard, retry: Set<String>,
                 completion: @escaping (Result<Void, Error>) -> Void) {
         queue.async {

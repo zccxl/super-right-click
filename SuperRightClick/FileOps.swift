@@ -20,12 +20,16 @@ enum FileOps {
     static func transfer(_ source: URL, into folder: URL, mode: Mode,
                          expected: FileIdentity? = nil,
                          expectedFolder: FileIdentity? = nil,
+                         plannedDestination: URL? = nil,
                          onCommit: ((URL, FileIdentity, FileSnapshot?) -> Void)? = nil) -> Outcome {
         do {
             let version = try FileIdentity.version(of: source)
             let original = version.identity
             if let expected, !original.sameFile(as: expected) {
                 throw Problem(reason: L10n.text("「%@」已被替换，请重新选择", source.lastPathComponent), isGone: true)
+            }
+            if plannedDestination != nil, let expected, !original.unchangedContent(comparedTo: expected) {
+                throw Problem(reason: L10n.text("「%@」已变化，请重新选择", source.lastPathComponent), isGone: true)
             }
             let target = Item(folder)
             guard target.isFolder != false else {
@@ -38,19 +42,49 @@ enum FileOps {
             if original.isDirectory, isInside(folder, source) {
                 throw Problem(reason: L10n.text("不能放进它自己里面"))
             }
+            let planned = try plannedDestination.map { plannedDestination in
+                // 从已核验目录和单个文件名重建落点，拒绝子路径、跳转或其他目录。
+                let name = plannedDestination.lastPathComponent
+                let destination = folder.appendingPathComponent(name, isDirectory: original.isDirectory)
+                guard folder.isFileURL, plannedDestination.isFileURL, !name.isEmpty, name != ".", name != "..",
+                      !name.contains("/"), !name.contains("\u{0}"),
+                      destination.path.utf8.elementsEqual(plannedDestination.path.utf8) else {
+                    throw Problem(reason: L10n.text("目标文件夹已变化，请重新选择"))
+                }
+                return destination
+            }
             if mode == .move, Item(source.deletingLastPathComponent()).isSame(as: target) {
                 return .alreadyThere
             }
-            let name = splitName(source)
-            func place(_ current: URL) throws -> URL {
-                try firstFreeName(name.base, name.ext, in: folder) {
-                    try moveExclusive(from: current, to: $0, parentIdentity: targetIdentity)
+            let place: (URL) throws -> URL
+            if let destination = planned {
+                let occupied = Problem(reason: L10n.text("那里已经有同名的文件「%@」了，没有覆盖", destination.lastPathComponent))
+                guard try nameIsAvailable(destination) else { throw occupied }
+                place = { current in
+                    do {
+                        try moveExclusive(from: current, to: destination, parentIdentity: targetIdentity)
+                    } catch where Problem.isNameTaken(error) {
+                        throw occupied
+                    }
+                    return destination
+                }
+            } else {
+                let name = splitName(source)
+                place = { current in
+                    try firstFreeName(name.base, name.ext, in: folder) {
+                        try moveExclusive(from: current, to: $0, parentIdentity: targetIdentity)
+                    }
                 }
             }
             if mode == .move {
                 let moved: (url: URL, identity: FileIdentity)
                 if original.volume == targetIdentity.volume {
-                    let destination = try withVerifiedItem(source, expected: original, operation: place)
+                    let destination = try withVerifiedItem(source, expected: original) { isolated in
+                        if plannedDestination != nil, try !FileIdentity.read(isolated).unchangedContent(comparedTo: original) {
+                            throw Problem(reason: L10n.text("「%@」已变化，请重新选择", source.lastPathComponent), isGone: true)
+                        }
+                        return try place(isolated)
+                    }
                     moved = (destination, original)
                 } else {
                     moved = try moveAcrossVolumes(source, original: original, into: folder, publish: place)
@@ -370,17 +404,31 @@ enum FileOps {
 
     /// 只按最后一个扩展名拆分一个完整文件名（不访问磁盘）
     static func splitFileName(_ name: String) -> (base: String, ext: String) {
-        let ext = URL(fileURLWithPath: "/" + name).pathExtension
+        let ext = URL(fileURLWithPath: "/" + name, isDirectory: false).pathExtension
         if ext.isEmpty { return (name, "") }
         return (String(name.dropLast(ext.count + 1)), ext)
+    }
+
+    static let maximumNameIndex = 9999
+
+    static func numberedName(_ base: String, _ ext: String, index: Int) -> String {
+        (index == 1 ? base : "\(base) \(index)") + (ext.isEmpty ? "" : ".\(ext)")
+    }
+
+    /// 断开的符号链接也占用名字。无权核实时不能把它当成空位。
+    static func nameIsAvailable(_ target: URL) throws -> Bool {
+        var info = stat()
+        if lstat(target.path, &info) == 0 { return false }
+        guard errno == ENOENT else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        return true
     }
 
     /// 只预览下一个可用名字，不真正写入（供图片体积估算使用）
     static func nextFreeName(_ base: String, _ ext: String, in folder: URL,
                              caseSensitive: Bool? = nil, reserved: Set<String> = []) -> String {
         let sensitive = caseSensitive ?? BatchRenamePlan.isCaseSensitiveVolume(folder)
-        for index in 1...9999 {
-            let name = (index == 1 ? base : "\(base) \(index)") + (ext.isEmpty ? "" : ".\(ext)")
+        for index in 1...maximumNameIndex {
+            let name = numberedName(base, ext, index: index)
             if !reserved.isEmpty, reserved.contains(BatchRenamePlan.normalizedKey(name, caseSensitive: sensitive)) { continue }
             switch Item(folder.appendingPathComponent(name, isDirectory: false), followLinks: false) {
             case .found: continue
@@ -394,14 +442,10 @@ enum FileOps {
     /// 判断有没有重名以真正写入时为准，两个操作同时进行也不会互相覆盖
     static func firstFreeName(_ base: String, _ ext: String, in folder: URL,
                               _ write: (URL) throws -> Void) throws -> URL {
-        for index in 1...9999 {
-            let name = (index == 1 ? base : "\(base) \(index)") + (ext.isEmpty ? "" : ".\(ext)")
+        for index in 1...maximumNameIndex {
+            let name = numberedName(base, ext, index: index)
             let target = folder.appendingPathComponent(name)
-            var info = stat()
-            if lstat(target.path, &info) == 0 { continue }
-            guard errno == ENOENT else {
-                throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
-            }
+            guard try nameIsAvailable(target) else { continue }
             do {
                 try write(target)
                 return target

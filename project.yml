@@ -15,7 +15,7 @@ settings:
     DEVELOPMENT_TEAM: ""
     ENABLE_HARDENED_RUNTIME: NO
     CURRENT_PROJECT_VERSION: 1
-    MARKETING_VERSION: 3.2.1
+    MARKETING_VERSION: 3.3.0
   configs:
     release:
       # 调试映射中的本机构建目录只留在 dSYM 内，保留设置框架的动态加载入口。

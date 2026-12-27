@@ -7,7 +7,7 @@ final class DeliveryWindow: NSObject, NSWindowDelegate, NSTableViewDataSource, N
     private let onAction: (DeliveryAction) -> Void
     private var state = DeliveryViewState()
 
-    private let window: NSWindow
+    private let window: DeliveryHostWindow
     private let rootView = DeliveryAppearanceView()
 
     // 顶栏
@@ -24,18 +24,23 @@ final class DeliveryWindow: NSObject, NSWindowDelegate, NSTableViewDataSource, N
     private let headerDivider = NSView()
 
     // 左栏：空态、材料清单表与选中项操作区
-    private let emptyCard = DeliveryCardView()
+    private let emptyCard = DeliveryDropCard()
     private let emptyIcon = NSImageView()
     private let emptyTitle = NSTextField(labelWithString: L10n.text("还没有加入交付材料"))
-    private let emptyDetail = NSTextField(wrappingLabelWithString: L10n.text("可分次从不同文件夹添加 PDF 与图片，或先建好空白材料位，收到文件后再补件。"))
+    private let emptyDetail = NSTextField(wrappingLabelWithString: L10n.text("将 PDF 或图片拖到这里，也可以先新建材料，稍后补件。"))
     private let emptyAddFilesButton: PrismButton
     private let emptyAddReqButton: PrismButton
 
     private let listContainer = NSView()
     private let tableCard = DeliveryCardView()
     private let listHeaderTitle = NSTextField(labelWithString: L10n.text("材料顺序与核对"))
+    private let listDropHint = NSTextField(labelWithString: L10n.text("拖到材料上换件，拖到行间插入"))
     private let listStatusPill = DeliveryPillView()
     private let tableHeaderDivider = NSView()
+    private let suggestionBar = NSStackView()
+    private let suggestionLabel = NSTextField(wrappingLabelWithString: "")
+    private let acceptSuggestionButton = PrismButton(title: L10n.text("确认补件 ↩"), style: .primary)
+    private let dismissSuggestionButton = PrismButton(title: L10n.text("忽略"), style: .neutral)
     private let tableScroll = NSScrollView()
     private let tableView = DeliveryTableView()
 
@@ -94,7 +99,7 @@ final class DeliveryWindow: NSObject, NSWindowDelegate, NSTableViewDataSource, N
     init(onAction: @escaping (DeliveryAction) -> Void) {
         self.onAction = onAction
 
-        window = NSWindow(
+        window = DeliveryHostWindow(
             contentRect: NSRect(x: 0, y: 0, width: 940, height: 640),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered,
@@ -132,6 +137,7 @@ final class DeliveryWindow: NSObject, NSWindowDelegate, NSTableViewDataSource, N
     /// 主线程更新界面。绝不抢焦点，不打断正在输入的文本框。
     func render(_ nextState: DeliveryViewState) {
         let wasBusy = state.busy
+        let previousSuggestion = state.suggestion
         let previousRows = state.review.rows
         let previousIndex = selectedRowIndex
         state = nextState
@@ -140,11 +146,19 @@ final class DeliveryWindow: NSObject, NSWindowDelegate, NSTableViewDataSource, N
         resolveSelection(previousIndex: previousIndex)
         updateHeader()
         updateListOrEmpty()
+        updateSuggestion()
         updateTable(from: previousRows, previousIndex: previousIndex)
         updateSelectedInspector()
         updateExportPanel()
         updateReceiptPanel()
         applyBusyAndEnabledStates()
+        if let suggestion = state.suggestion,
+           suggestion.targetID != previousSuggestion?.targetID || suggestion.sourceID != previousSuggestion?.sourceID,
+           let index = state.review.rows.firstIndex(where: { $0.item.id == suggestion.targetID }) {
+            // 只滚动到新建议，保留选区和正在编辑的材料。
+            rootView.layoutSubtreeIfNeeded()
+            revealRow(index)
+        }
         isUpdatingUI = false
 
         // 外部 busy 结束（如从访达直接追加新件完成）后，自动提交此前因禁用输入而挂起的编辑内容。
@@ -301,6 +315,11 @@ final class DeliveryWindow: NSObject, NSWindowDelegate, NSTableViewDataSource, N
 
     private func buildEmptyStateCard() {
         emptyCard.translatesAutoresizingMaskIntoConstraints = false
+        emptyCard.registerForDraggedTypes([.fileURL])
+        emptyCard.onFileDrag = { [weak self] info, perform in
+            guard let self, self.state.review.rows.isEmpty else { return false }
+            return self.handleFileDrag(info, row: 0, operation: .above, perform: perform)
+        }
 
         emptyIcon.translatesAutoresizingMaskIntoConstraints = false
         emptyIcon.widthAnchor.constraint(equalToConstant: 40).isActive = true
@@ -344,8 +363,14 @@ final class DeliveryWindow: NSObject, NSWindowDelegate, NSTableViewDataSource, N
         headerRow.translatesAutoresizingMaskIntoConstraints = false
         listHeaderTitle.font = .systemFont(ofSize: 12.5, weight: .semibold)
         listHeaderTitle.translatesAutoresizingMaskIntoConstraints = false
+        listDropHint.font = .systemFont(ofSize: 11)
+        listDropHint.lineBreakMode = .byTruncatingTail
+        listDropHint.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        listDropHint.toolTip = listDropHint.stringValue
+        listDropHint.translatesAutoresizingMaskIntoConstraints = false
         listStatusPill.translatesAutoresizingMaskIntoConstraints = false
         headerRow.addSubview(listHeaderTitle)
+        headerRow.addSubview(listDropHint)
         headerRow.addSubview(listStatusPill)
 
         tableHeaderDivider.wantsLayer = true
@@ -366,6 +391,7 @@ final class DeliveryWindow: NSObject, NSWindowDelegate, NSTableViewDataSource, N
         tableView.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
         tableView.dataSource = self
         tableView.delegate = self
+        tableView.registerForDraggedTypes([.fileURL])
         tableView.onMoveOffset = { [weak self] offset in
             self?.handleMoveOffset(offset)
         }
@@ -376,9 +402,31 @@ final class DeliveryWindow: NSObject, NSWindowDelegate, NSTableViewDataSource, N
         tableScroll.drawsBackground = false
         tableScroll.translatesAutoresizingMaskIntoConstraints = false
 
+        suggestionBar.orientation = .horizontal
+        suggestionBar.alignment = .centerY
+        suggestionBar.spacing = 6
+        suggestionBar.edgeInsets = NSEdgeInsets(top: 7, left: 10, bottom: 7, right: 7)
+        suggestionBar.wantsLayer = true
+        suggestionBar.layer?.cornerRadius = 9
+        suggestionLabel.font = .systemFont(ofSize: 12, weight: .medium)
+        suggestionLabel.maximumNumberOfLines = 3
+        suggestionLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        suggestionLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        suggestionBar.addArrangedSubview(suggestionLabel)
+        for button in [dismissSuggestionButton, acceptSuggestionButton] {
+            button.setContentCompressionResistancePriority(.required, for: .horizontal)
+            button.setContentHuggingPriority(.required, for: .horizontal)
+            suggestionBar.addArrangedSubview(button)
+        }
+        let listBody = NSStackView(views: [suggestionBar, tableScroll])
+        listBody.orientation = .vertical
+        listBody.alignment = .leading
+        listBody.spacing = 4
+        listBody.translatesAutoresizingMaskIntoConstraints = false
+
         tableCard.addSubview(headerRow)
         tableCard.addSubview(tableHeaderDivider)
-        tableCard.addSubview(tableScroll)
+        tableCard.addSubview(listBody)
 
         NSLayoutConstraint.activate([
             headerRow.topAnchor.constraint(equalTo: tableCard.topAnchor),
@@ -388,6 +436,9 @@ final class DeliveryWindow: NSObject, NSWindowDelegate, NSTableViewDataSource, N
 
             listHeaderTitle.leadingAnchor.constraint(equalTo: headerRow.leadingAnchor, constant: 12),
             listHeaderTitle.centerYAnchor.constraint(equalTo: headerRow.centerYAnchor),
+            listDropHint.leadingAnchor.constraint(equalTo: listHeaderTitle.trailingAnchor, constant: 10),
+            listDropHint.centerYAnchor.constraint(equalTo: headerRow.centerYAnchor),
+            listDropHint.trailingAnchor.constraint(lessThanOrEqualTo: listStatusPill.leadingAnchor, constant: -8),
             listStatusPill.trailingAnchor.constraint(equalTo: headerRow.trailingAnchor, constant: -12),
             listStatusPill.centerYAnchor.constraint(equalTo: headerRow.centerYAnchor),
 
@@ -396,10 +447,12 @@ final class DeliveryWindow: NSObject, NSWindowDelegate, NSTableViewDataSource, N
             tableHeaderDivider.trailingAnchor.constraint(equalTo: tableCard.trailingAnchor),
             tableHeaderDivider.heightAnchor.constraint(equalToConstant: 1),
 
-            tableScroll.topAnchor.constraint(equalTo: tableHeaderDivider.bottomAnchor, constant: 4),
-            tableScroll.bottomAnchor.constraint(equalTo: tableCard.bottomAnchor, constant: -6),
-            tableScroll.leadingAnchor.constraint(equalTo: tableCard.leadingAnchor, constant: 6),
-            tableScroll.trailingAnchor.constraint(equalTo: tableCard.trailingAnchor, constant: -6),
+            listBody.topAnchor.constraint(equalTo: tableHeaderDivider.bottomAnchor, constant: 4),
+            listBody.bottomAnchor.constraint(equalTo: tableCard.bottomAnchor, constant: -6),
+            listBody.leadingAnchor.constraint(equalTo: tableCard.leadingAnchor, constant: 6),
+            listBody.trailingAnchor.constraint(equalTo: tableCard.trailingAnchor, constant: -6),
+            suggestionBar.widthAnchor.constraint(equalTo: listBody.widthAnchor),
+            tableScroll.widthAnchor.constraint(equalTo: listBody.widthAnchor),
         ])
 
         // 选中项编辑与操作区
@@ -670,6 +723,16 @@ final class DeliveryWindow: NSObject, NSWindowDelegate, NSTableViewDataSource, N
         moreMenu.addItem(resetFilesMenuItem)
         moreMenu.addItem(clearMenuItem)
 
+        acceptSuggestionButton.target = self
+        acceptSuggestionButton.action = #selector(acceptSuggestionTapped)
+        dismissSuggestionButton.target = self
+        dismissSuggestionButton.action = #selector(dismissSuggestionTapped)
+        window.onConfirmSuggestion = { [weak self] in
+            guard let self, !self.state.busy, self.state.suggestion != nil else { return false }
+            self.acceptSuggestionTapped()
+            return true
+        }
+
         requiredCheckbox.target = self
         requiredCheckbox.action = #selector(requiredToggled)
         includeCheckbox.target = self
@@ -763,6 +826,24 @@ final class DeliveryWindow: NSObject, NSWindowDelegate, NSTableViewDataSource, N
         }
     }
 
+    private func updateSuggestion() {
+        suggestionBar.isHidden = state.suggestion == nil
+        guard let suggestion = state.suggestion else { return }
+        // 两个长名称都保留开头和结尾，完整名称供悬停和辅助功能读取。
+        func preview(_ name: String) -> String {
+            guard name.count > 22 else { return name }
+            return "\(name.prefix(11))…\(name.suffix(10))"
+        }
+        let fullText = L10n.text("用「%@」补齐「%@」", suggestion.fileName, suggestion.label)
+        suggestionLabel.stringValue = L10n.text("用「%@」补齐「%@」", preview(suggestion.fileName), preview(suggestion.label))
+        suggestionLabel.toolTip = fullText
+        suggestionLabel.setAccessibilityLabel(fullText)
+        for button in [acceptSuggestionButton, dismissSuggestionButton] {
+            button.isEnabled = !state.busy
+            button.updateAppearance()
+        }
+    }
+
     private func updateTable(from previous: [DeliveryRow], previousIndex: Int?) {
         let rows = state.review.rows
         NSAnimationContext.runAnimationGroup { context in
@@ -783,13 +864,17 @@ final class DeliveryWindow: NSObject, NSWindowDelegate, NSTableViewDataSource, N
                 tableView.selectRowIndexes(IndexSet(integer: index), byExtendingSelection: false)
             }
             if needsSelection || previousIndex != index || previousID != selectedItemID {
-                tableView.scrollRowToVisible(index)
-                // 远处的行先按估计高度滚动。完成布局后，按实际行高校正被裁切的边缘。
-                tableView.layoutSubtreeIfNeeded()
-                if !tableView.visibleRect.contains(tableView.rect(ofRow: index)) {
-                    tableView.scrollRowToVisible(index)
-                }
+                revealRow(index)
             }
+        }
+    }
+
+    private func revealRow(_ index: Int) {
+        tableView.scrollRowToVisible(index)
+        // 远处的行先按估计高度滚动。完成布局后，按实际行高校正被裁切的边缘。
+        tableView.layoutSubtreeIfNeeded()
+        if !tableView.visibleRect.contains(tableView.rect(ofRow: index)) {
+            tableView.scrollRowToVisible(index)
         }
     }
 
@@ -824,10 +909,12 @@ final class DeliveryWindow: NSObject, NSWindowDelegate, NSTableViewDataSource, N
         tableView.enumerateAvailableRowViews { rowView, index in
             guard rows.indices.contains(index),
                   let cell = rowView.view(atColumn: 0) as? DeliveryRowCellView else { return }
-            if previous.indices.contains(index), DeliveryRowCellView.sameContent(previous[index], rows[index]) {
+            let suggested = state.suggestion?.targetID == rows[index].item.id
+            if previous.indices.contains(index), cell.suggested == suggested,
+               DeliveryRowCellView.sameContent(previous[index], rows[index]) {
                 return
             }
-            cell.configure(row: rows[index], index: index, dark: dark)
+            cell.configure(row: rows[index], index: index, dark: dark, suggested: suggested)
         }
     }
 
@@ -1020,6 +1107,9 @@ final class DeliveryWindow: NSObject, NSWindowDelegate, NSTableViewDataSource, N
         emptyTitle.textColor = PrismStyle.ink(dark: dark)
         emptyDetail.textColor = PrismStyle.muted(dark: dark)
         listHeaderTitle.textColor = PrismStyle.ink(dark: dark)
+        listDropHint.textColor = PrismStyle.muted(dark: dark)
+        suggestionBar.layer?.backgroundColor = PrismStyle.mark(dark: dark).cgColor
+        suggestionLabel.textColor = PrismStyle.ink(dark: dark)
         inspectorPlaceholder.textColor = PrismStyle.muted(dark: dark)
         labelCaption.textColor = PrismStyle.muted(dark: dark)
 
@@ -1169,7 +1259,8 @@ final class DeliveryWindow: NSObject, NSWindowDelegate, NSTableViewDataSource, N
         let cell = (tableView.makeView(withIdentifier: DeliveryRowCellView.reuseID, owner: self) as? DeliveryRowCellView)
             ?? DeliveryRowCellView()
         let dark = PrismStyle.isDark(rootView.effectiveAppearance)
-        cell.configure(row: state.review.rows[rowIndex], index: rowIndex, dark: dark)
+        let row = state.review.rows[rowIndex]
+        cell.configure(row: row, index: rowIndex, dark: dark, suggested: row.item.id == state.suggestion?.targetID)
         return cell
     }
 
@@ -1189,7 +1280,79 @@ final class DeliveryWindow: NSObject, NSWindowDelegate, NSTableViewDataSource, N
         applyBusyAndEnabledStates()
     }
 
+    // MARK: - 从外部拖入文件
+
+    func tableView(_ tableView: NSTableView, validateDrop info: NSDraggingInfo, proposedRow row: Int,
+                   proposedDropOperation operation: NSTableView.DropOperation) -> NSDragOperation {
+        handleFileDrag(info, row: row, operation: operation, perform: false) ? .copy : []
+    }
+
+    func tableView(_ tableView: NSTableView, acceptDrop info: NSDraggingInfo, row: Int,
+                   dropOperation operation: NSTableView.DropOperation) -> Bool {
+        handleFileDrag(info, row: row, operation: operation, perform: true)
+    }
+
+    private func canDrop(count: Int, row: Int, operation: NSTableView.DropOperation) -> Bool {
+        guard !state.busy, count > 0, window.attachedSheet == nil,
+              (window.firstResponder as? NSTextView)?.hasMarkedText() != true else {
+            return false
+        }
+        if operation == .on {
+            return count == 1 && state.review.rows.indices.contains(row)
+        }
+        return (0...state.review.rows.count).contains(row)
+    }
+
+    private func handleFileDrag(_ info: NSDraggingInfo, row: Int, operation: NSTableView.DropOperation,
+                                perform: Bool) -> Bool {
+        guard !state.busy, info.draggingSourceOperationMask.contains(.copy),
+              let items = info.draggingPasteboard.pasteboardItems,
+              canDrop(count: items.count, row: row, operation: operation),
+              items.allSatisfy({ $0.types.contains(.fileURL) }) else { return false }
+        // 悬停时只核对类型和落点，放下时才取地址，整批保留拖入顺序。
+        guard perform else { return true }
+        guard let urls = info.draggingPasteboard.readObjects(
+            forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]
+        ) as? [URL], urls.count == items.count else { return false }
+        return acceptFiles(urls, row: row, operation: operation)
+    }
+
+    private func acceptFiles(_ urls: [URL], row: Int, operation: NSTableView.DropOperation) -> Bool {
+        guard canDrop(count: urls.count, row: row, operation: operation),
+              urls.allSatisfy({ $0.isFileURL && !$0.hasDirectoryPath }) else { return false }
+        let targetID = operation == .on ? state.review.rows[row].item.id : nil
+        endTextEditingAndCommit()
+        guard !state.busy else { return false }
+        if let targetID {
+            guard state.review.rows.contains(where: { $0.item.id == targetID }) else { return false }
+            selectedItemID = targetID
+            onAction(.replace(targetID, urls[0]))
+        } else {
+            pendingSelectAddedIDs = Set(state.review.rows.map(\.item.id))
+            onAction(.insert(row, urls))
+        }
+        return true
+    }
+
     // MARK: - 动作响应与文件选择
+
+    @objc private func acceptSuggestionTapped() {
+        respondToSuggestion(accept: true)
+    }
+
+    @objc private func dismissSuggestionTapped() {
+        respondToSuggestion(accept: false)
+    }
+
+    private func respondToSuggestion(accept: Bool) {
+        guard !state.busy, let suggestion = state.suggestion,
+              (window.firstResponder as? NSTextView)?.hasMarkedText() != true else { return }
+        endTextEditingAndCommit()
+        // 提交材料名可能同步撤掉或切换建议，不能把旧确认套在下一个文件上。
+        guard state.suggestion?.targetID == suggestion.targetID, state.suggestion?.sourceID == suggestion.sourceID else { return }
+        if accept { selectedItemID = suggestion.targetID }
+        onAction(accept ? .acceptSuggestion : .dismissSuggestion)
+    }
 
     @objc private func addFilesTapped() {
         guard !state.busy else { return }
@@ -1415,6 +1578,20 @@ final class DeliveryWindow: NSObject, NSWindowDelegate, NSTableViewDataSource, N
 
 // MARK: - 棱光辅助视图
 
+private final class DeliveryHostWindow: NSWindow {
+    var onConfirmSuggestion: (() -> Bool)?
+
+    override func sendEvent(_ event: NSEvent) {
+        // 编辑器自行处理回车、中文选词；按住回车也只确认一项。
+        if event.type == .keyDown, event.keyCode == 36 || event.keyCode == 76,
+           !event.isARepeat, event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty,
+           attachedSheet == nil, !(firstResponder is NSTextView), onConfirmSuggestion?() == true {
+            return
+        }
+        super.sendEvent(event)
+    }
+}
+
 private final class FlippedView: NSView {
     override var isFlipped: Bool { true }
 }
@@ -1463,7 +1640,7 @@ private final class DeliveryAppearanceView: NSView {
     }
 }
 
-private final class DeliveryCardView: NSView {
+private class DeliveryCardView: NSView {
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         wantsLayer = true
@@ -1478,6 +1655,35 @@ private final class DeliveryCardView: NSView {
     func applyTheme(dark: Bool) {
         layer?.backgroundColor = (dark ? PrismStyle.hex(0x1E293D, alpha: 0.92) : NSColor.white.withAlphaComponent(0.86)).cgColor
         layer?.borderColor = PrismStyle.line(dark: dark).cgColor
+    }
+}
+
+private final class DeliveryDropCard: DeliveryCardView {
+    var onFileDrag: ((NSDraggingInfo, Bool) -> Bool)?
+
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        draggingUpdated(sender)
+    }
+
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
+        let canDrop = onFileDrag?(sender, false) == true
+        highlightDrop(canDrop)
+        return canDrop ? .copy : []
+    }
+
+    override func draggingExited(_ sender: NSDraggingInfo?) {
+        highlightDrop(false)
+    }
+
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        highlightDrop(false)
+        return onFileDrag?(sender, true) == true
+    }
+
+    private func highlightDrop(_ active: Bool) {
+        let dark = PrismStyle.isDark(effectiveAppearance)
+        layer?.borderWidth = active ? 2 : 1
+        layer?.borderColor = (active ? PrismStyle.focus(dark: dark) : PrismStyle.line(dark: dark)).cgColor
     }
 }
 
@@ -1603,6 +1809,7 @@ private final class DeliveryRowCellView: NSTableCellView {
     private let fileIcon = NSImageView()
     private let sourceLabel = NSTextField(labelWithString: "")
     private let noticeLabel = NSTextField(wrappingLabelWithString: "")
+    private(set) var suggested = false
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -1617,7 +1824,7 @@ private final class DeliveryRowCellView: NSTableCellView {
         orderLabel.widthAnchor.constraint(greaterThanOrEqualToConstant: orderWidth).isActive = true
 
         nameLabel.font = .systemFont(ofSize: 13, weight: .semibold)
-        nameLabel.lineBreakMode = .byTruncatingTail
+        nameLabel.lineBreakMode = .byTruncatingMiddle
         nameLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
         pagesLabel.font = PrismStyle.roundedFont(size: 11.5, weight: .medium)
@@ -1647,8 +1854,6 @@ private final class DeliveryRowCellView: NSTableCellView {
         sourceRow.spacing = 5
         sourceRow.edgeInsets = detailInsets
 
-        noticeLabel.font = .systemFont(ofSize: 11.5)
-        noticeLabel.maximumNumberOfLines = 2
         noticeLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         let noticeWrap = NSStackView(views: [noticeLabel])
         noticeWrap.orientation = .horizontal
@@ -1687,13 +1892,22 @@ private final class DeliveryRowCellView: NSTableCellView {
             && lhs.error == rhs.error && lhs.warning == rhs.warning && lhs.change == rhs.change
     }
 
-    func configure(row: DeliveryRow, index: Int, dark: Bool) {
+    func configure(row: DeliveryRow, index: Int, dark: Bool, suggested: Bool) {
         let item = row.item
+        if suggested || self.suggested {
+            wantsLayer = true
+            layer?.cornerRadius = 9
+            layer?.backgroundColor = suggested ? PrismStyle.mark(dark: dark).cgColor : nil
+            layer?.borderColor = PrismStyle.focus(dark: dark).cgColor
+            layer?.borderWidth = suggested ? 2 : 0
+            self.suggested = suggested
+        }
         orderLabel.stringValue = "\(index + 1)"
-        orderLabel.textColor = PrismStyle.muted(dark: dark)
+        orderLabel.textColor = item.required && item.url == nil ? PrismStyle.amber(dark: dark) : PrismStyle.muted(dark: dark)
 
         nameLabel.stringValue = item.label.isEmpty ? L10n.text("未命名") : item.label
-        nameLabel.textColor = PrismStyle.ink(dark: dark)
+        nameLabel.toolTip = nameLabel.stringValue
+        nameLabel.textColor = suggested ? PrismStyle.blue(dark: dark) : PrismStyle.ink(dark: dark)
 
         requiredPill.configure(
             text: item.required ? L10n.text("必填") : L10n.text("选填"),
@@ -1703,7 +1917,7 @@ private final class DeliveryRowCellView: NSTableCellView {
                 : PrismStyle.wash(dark: dark)
         )
 
-        if item.url == nil, item.required {
+        if item.url == nil, item.required || suggested {
             statePill.isHidden = false
             statePill.configure(
                 text: L10n.text("待补件"),
@@ -1722,7 +1936,8 @@ private final class DeliveryRowCellView: NSTableCellView {
         }
 
         pagesLabel.stringValue = Self.pageSummary(for: row)
-        pagesLabel.textColor = !item.included ? PrismStyle.dim(dark: dark) : PrismStyle.muted(dark: dark)
+        pagesLabel.textColor = row.change != nil ? PrismStyle.cyan(dark: dark)
+            : item.included ? PrismStyle.muted(dark: dark) : PrismStyle.dim(dark: dark)
 
         if let url = item.url {
             let ext = url.pathExtension
@@ -1741,23 +1956,23 @@ private final class DeliveryRowCellView: NSTableCellView {
             sourceLabel.toolTip = nil
         }
 
-        var parts: [String] = []
-        if let error = row.error, !error.isEmpty { parts.append(error) }
-        if let warning = row.warning, !warning.isEmpty { parts.append(warning) }
-        if let change = row.change, !change.isEmpty { parts.append(L10n.text("换版：%@", change)) }
-
-        if let wrap = noticeLabel.superview {
-            wrap.isHidden = parts.isEmpty
+        // 核对问题与换版页码分行显示，避免警告挤掉原页码和新页码。
+        let details = NSMutableAttributedString()
+        func addLine(_ text: String?, color: NSColor, weight: NSFont.Weight) {
+            guard let text, !text.isEmpty else { return }
+            let line = details.length == 0 ? text : "\n" + text
+            details.append(NSAttributedString(string: line, attributes: [
+                .foregroundColor: color, .font: NSFont.systemFont(ofSize: 11.5, weight: weight),
+            ]))
         }
-        noticeLabel.stringValue = parts.joined(separator: " · ")
-        noticeLabel.toolTip = parts.isEmpty ? nil : parts.joined(separator: "\n")
-        if row.error != nil {
-            noticeLabel.textColor = PrismStyle.warn(dark: dark)
-        } else if row.warning != nil {
-            noticeLabel.textColor = PrismStyle.amber(dark: dark)
-        } else {
-            noticeLabel.textColor = PrismStyle.cyan(dark: dark)
+        addLine(row.error, color: PrismStyle.warn(dark: dark), weight: .semibold)
+        addLine(row.warning, color: PrismStyle.amber(dark: dark), weight: .regular)
+        if let change = row.change, !change.isEmpty {
+            addLine(L10n.text("换版：%@", change), color: PrismStyle.cyan(dark: dark), weight: .semibold)
         }
+        noticeLabel.superview?.isHidden = details.length == 0
+        noticeLabel.attributedStringValue = details
+        noticeLabel.toolTip = details.length == 0 ? nil : details.string
     }
 
     private static func pageSummary(for row: DeliveryRow) -> String {

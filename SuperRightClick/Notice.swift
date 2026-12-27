@@ -75,6 +75,7 @@ struct TransferReport {
     var renamed: [URL] = []
     /// 本来就在目标文件夹里的
     var alreadyThere: [URL] = []
+    var skipped: [URL] = []
     var failed: [(source: URL, problem: Problem)] = []
 
     var notice: Notice {
@@ -83,6 +84,9 @@ struct TransferReport {
             return .failure(verb, done: done.count, failed.map { ($0.source.lastPathComponent, $0.problem) })
         }
         if done.isEmpty {
+            guard !alreadyThere.isEmpty else {
+                return Notice(kind: .info, title: L10n.text("已跳过 %@ 项", skipped.count))
+            }
             let what = alreadyThere.count == 1 ? L10n.text("「%@」", alreadyThere[0].lastPathComponent) : L10n.text("这 %@ 项", alreadyThere.count)
             return Notice(kind: .info, title: L10n.text("%@已经在%@里了", what, place))
         }
@@ -93,6 +97,7 @@ struct TransferReport {
         } else if !renamed.isEmpty {
             details.append(L10n.text("其中 %@ 项重名，已自动加上序号", renamed.count))
         }
+        if !skipped.isEmpty { details.append(L10n.text("已跳过 %@ 项", skipped.count)) }
         if !alreadyThere.isEmpty { details.append(L10n.text("另外 %@ 项本来就在那里", alreadyThere.count)) }
         return Notice(kind: .success, title: title, detail: details.isEmpty ? nil : details.joined(separator: "\n"))
     }

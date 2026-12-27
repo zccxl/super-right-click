@@ -961,3 +961,25 @@
 "设置已保存，备份更新失败。下次保存时将重试。" = "Settings saved. The backup failed and will be retried the next time you save.";
 
 "无法核实「%@」的回收位置，请检查废纸篓" = "Couldn’t verify where “%@” was moved. Check the Trash.";
+
+"将 PDF 或图片拖到这里，也可以先新建材料，稍后补件。" = "Drop PDFs or images here, or add requirements to fill later.";
+"已跳过 %@ 项" = "Skipped %@ items";
+"忽略" = "Dismiss";
+"拖到材料上换件，拖到行间插入" = "Drop on a row to replace, or between rows to insert";
+"正在核对搬运目标" = "Checking destination";
+"确认补件 ↩" = "Fill In ↩";
+
+"用「%@」补齐「%@」" = "Use “%@” for “%@”";
+
+"%@预览" = "%@ Preview";
+"全选可执行项" = "Select all available";
+"已勾选 %@ 项，跳过 %@ 项" = "%@ selected, %@ skipped";
+"已在目标文件夹中" = "Already in this folder";
+"按空格键切换所选行的勾选状态" = "Press Space to toggle selected rows";
+"没有可执行的项目" = "No items available to transfer";
+"目标文件夹：%@" = "Destination · %@";
+"确认%@" = "Confirm %@";
+"跨卷" = "Across volumes";
+"跳过" = "Skip";
+"重名时保留两份，不覆盖已有文件" = "Keep both copies if names match.";
+"重名，保留两份" = "Name taken, keep both";
