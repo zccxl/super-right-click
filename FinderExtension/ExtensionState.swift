@@ -24,6 +24,7 @@ final class ExtensionState {
         // 主程序还没启动时（例如刚开机）先用上次的设置，而不是默认设置
         let last = UserDefaults.standard.data(forKey: Self.lastConfigKey)
         config = last.flatMap { try? JSONDecoder().decode(AppConfig.self, from: $0) } ?? ConfigStore.makeDefault()
+        L10n.apply(config.language)
     }
 
     func start() {
@@ -53,6 +54,7 @@ final class ExtensionState {
         folderStatus = response.folderStatus ?? [:]
         canDeleteForever = response.canDeleteForever ?? (large && !selection.contains(where: \.hasDirectoryPath))
         guard let latest = response.config, latest != config else { return }
+        L10n.apply(latest.language)
         config = latest
         UserDefaults.standard.set(try? JSONEncoder().encode(latest), forKey: Self.lastConfigKey)
     }

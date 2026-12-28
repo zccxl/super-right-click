@@ -2,7 +2,7 @@ import Foundation
 
 /// 给用户看的一条提示（支持进度条与可撤销操作按钮）
 struct Notice: Equatable {
-    enum Kind: Equatable { case success, info, working, failure }
+    enum Kind: Equatable { case success, info, attention, working, failure }
 
     var kind: Kind
     var title: String
@@ -12,6 +12,8 @@ struct Notice: Equatable {
     /// 进度条 0.0...1.0（仅 working 态使用，nil 表示不确定进度）
     var progress: Double?
     var jobID: Int?
+    /// 主动查询的结果本身就是用户要查看的内容。
+    var isQueryResult = false
     /// 若此条提示代表可撤销的成功操作，点击浮层右侧「撤销」按钮时调用
     /// 参数为回调：撤销完成后返回更新后的文案（成功标题或失败 Problem），浮层原地刷新
     var undoLabel: String?
@@ -19,9 +21,19 @@ struct Notice: Equatable {
 
     var isUndoable: Bool { onUndo != nil }
 
+    func shouldShow(in mode: OperationFeedback) -> Bool {
+        if isQueryResult { return true }
+        switch mode {
+        case .all: return true
+        case .issuesOnly: return kind == .failure || kind == .attention
+        case .off: return false
+        }
+    }
+
     static func == (lhs: Notice, rhs: Notice) -> Bool {
         lhs.kind == rhs.kind && lhs.title == rhs.title && lhs.detail == rhs.detail
             && lhs.seconds == rhs.seconds && lhs.progress == rhs.progress && lhs.jobID == rhs.jobID
+            && lhs.isQueryResult == rhs.isQueryResult
             && lhs.undoLabel == rhs.undoLabel && lhs.isUndoable == rhs.isUndoable
     }
 
@@ -31,7 +43,7 @@ struct Notice: Equatable {
         let reading = Double(title.count + (detail?.count ?? 0)) * 0.1
         switch kind {
         case .success, .working: return min(max(detail == nil ? 1.6 : 2.4, reading), 4)
-        case .info: return min(max(2.4, reading), 6)
+        case .info, .attention: return min(max(2.4, reading), 6)
         case .failure: return min(max(4.5, reading + 1.5), 10)
         }
     }

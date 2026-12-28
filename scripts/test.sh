@@ -18,7 +18,7 @@ swiftc -parse-as-library -swift-version 5 -D CORE_TESTS -o "$test_dir/test_core"
   FinderExtension/MenuActionStore.swift \
   SuperRightClick/CoreContracts.swift SuperRightClick/ActionState.swift SuperRightClick/Archive.swift SuperRightClick/UpdateRelease.swift \
   SuperRightClick/FileOps.swift SuperRightClick/TransferPlan.swift SuperRightClick/FinderBridge.swift SuperRightClick/FinderContextReader.swift \
-  SuperRightClick/Problem.swift SuperRightClick/Shell.swift \
+  SuperRightClick/Problem.swift SuperRightClick/Notice.swift SuperRightClick/Shell.swift \
   SuperRightClick/UndoCenter.swift SuperRightClick/MediaOps.swift \
   SuperRightClick/DeliveryTypes.swift SuperRightClick/DeliveryInspector.swift \
   SuperRightClick/DeliveryPlan.swift SuperRightClick/DeliveryExporter.swift \

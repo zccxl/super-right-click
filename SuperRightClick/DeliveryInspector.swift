@@ -58,8 +58,12 @@ enum DeliveryInspector {
 
     private struct Content {
         var pages = 0
-        var warning: String?
+        var isSigned = false
         var fieldNames = Set<String>()
+
+        var warning: String? {
+            isSigned ? L10n.text("含电子签名，合并后的副本无法再验证签名，请核对原件，或改为单独保留原件") : nil
+        }
     }
 
     private static func check(_ row: inout DeliveryRow) throws -> Content {
@@ -153,8 +157,7 @@ enum DeliveryInspector {
             throw Problem(reason: L10n.text("PDF 已加密，请解锁另存后再选用，或改为单独保留原件"))
         }
         let form = try PDFFormInfo(document, name: url.lastPathComponent)
-        let warning = form.isSigned ? L10n.text("含电子签名，合并后的副本无法再验证签名，请核对原件，或改为单独保留原件") : nil
-        return Content(pages: document.pageCount, warning: warning, fieldNames: form.names)
+        return Content(pages: document.pageCount, isSigned: form.isSigned, fieldNames: form.names)
     }
 
     private static func readImage(_ url: URL) throws -> Content {

@@ -18,12 +18,84 @@ enum TestCore {
     static var testTrash: URL!
 
     static func main() {
+        run("操作提示过滤、主动查询和旧配置", testOperationFeedback)
+        run("界面语言切换、设置兼容与访达同步", testLanguageSwitch)
         if CommandLine.arguments.contains("--test-english") {
             run("English UI and existing settings", testEnglish)
             exit(failures.isEmpty ? 0 : 1)
         }
         runTests()
         exit(failures.isEmpty ? 0 : 1)
+    }
+
+    static func testOperationFeedback() throws {
+        let decoder = JSONDecoder()
+        for json in ["{}", #"{"operationFeedback":"future"}"#, #"{"operationFeedback":false}"#] {
+            let saved = try decoder.decode(AppConfig.self, from: Data(json.utf8))
+            try checkEqual(saved.operationFeedback, .all)
+        }
+        var config = ConfigStore.makeDefault()
+        let normal: [Notice] = [
+            Notice(kind: .success, title: "已复制", onUndo: { _ in }),
+            Notice(kind: .info, title: "已跳过"),
+            Notice(kind: .working, title: "处理中", progress: 0.4, jobID: 1),
+        ]
+        let issues: [Notice] = [
+            Notice(kind: .attention, title: "请重新选择"),
+            Notice.failure("移动", done: 1, [("文件", .noPermission)]),
+        ]
+        for mode in [OperationFeedback.all, .issuesOnly, .off] {
+            config.operationFeedback = mode
+            let data = try JSONEncoder().encode(config)
+            let saved = try decoder.decode(AppConfig.self, from: data)
+            try checkEqual(saved.operationFeedback, mode)
+            for notice in normal { try checkEqual(notice.shouldShow(in: mode), mode == .all) }
+            for notice in issues { try checkEqual(notice.shouldShow(in: mode), mode != .off) }
+            for kind in [Notice.Kind.info, .success, .failure] {
+                let result = Notice(kind: kind, title: "查询结果", isQueryResult: true)
+                try check(result.shouldShow(in: mode), "保留主动查询结果")
+            }
+        }
+    }
+
+    static func testLanguageSwitch() throws {
+        let systemChinese = L10n.isChinese
+        defer { L10n.apply(.system) }
+        let decoder = JSONDecoder()
+        for json in ["{}", #"{"language":"unknown"}"#, #"{"language":12}"#] {
+            let legacy = try decoder.decode(AppConfig.self, from: Data(json.utf8))
+            try checkEqual(legacy.language, .system)
+        }
+
+        var config = ConfigStore.makeDefault()
+        config.templates[0].baseName = "我的笔记 %@"
+        config.folders = [FolderItem(id: "folder.Downloads", name: "下载", path: "/test/Downloads"),
+                          FolderItem(id: "custom", name: "下载", path: "/test/下载")]
+        for language in [AppLanguage.english, .simplifiedChinese, .english, .system] {
+            let chinese = language == .system ? systemChinese : language == .simplifiedChinese
+            config.language = language
+            config.localizeDefaults()
+            let saved = try JSONEncoder().encode(config)
+            let loaded = try decoder.decode(AppConfig.self, from: saved)
+            try checkEqual(loaded, config)
+            try checkEqual(loaded.templates[0].name, chinese ? "文本文档" : "Text File")
+            try checkEqual(loaded.templates[0].baseName, "我的笔记 %@")
+            try checkEqual(loaded.openInApps.first?.name, chinese ? "终端" : "Terminal")
+            try checkEqual(loaded.folders.map(\.name), [chinese ? "下载" : "Downloads", "下载"])
+
+            // 扩展可能在另一种语言下解码主程序响应，第一次构造菜单就要用新语言。
+            L10n.apply(chinese ? .english : .simplifiedChinese)
+            let outgoing = loaded.finderConfig
+            try checkEqual(outgoing.language, chinese ? .simplifiedChinese : .english)
+            let response = try JSONEncoder().encode(ChannelResponse(op: .sync, config: outgoing))
+            let received = try decoder.decode(ChannelResponse.self, from: response)
+            try checkEqual(received.config, outgoing)
+            try checkEqual(L10n.isChinese, !chinese)
+            L10n.apply(received.config?.language ?? .system)
+            try checkEqual(MenuCatalog.name(of: "delivery"), chinese ? "交付清单" : "Delivery Checklist")
+            try checkEqual(Problem.noPermission.reason, chinese ? "没有权限" : "Permission denied")
+            try checkEqual(L10n.text("跟随系统"), chinese ? "跟随系统" : "System Default")
+        }
     }
 
     static func testEnglish() throws {

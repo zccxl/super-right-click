@@ -326,19 +326,18 @@ extension TestCore {
 
     private static func testDeliveryPageOrder() throws {
         let folder = try makeDir("交付页序")
-        let pages = try (1...3).map { number -> PDFPage in
+        let scans = try (1...3).map { number -> URL in
             let photo = folder.appendingPathComponent("\(number).jpg")
             try writeImage(makeDeliveryScan(number, width: 900, height: 1200), to: photo, type: .jpeg, quality: 0.85)
-            let single = folder.appendingPathComponent("\(number).pdf")
-            _ = try DeliveryExporter.export([deliveryInput(photo)], to: single, parentIdentity: FileIdentity.read(folder),
-                                            maxBytes: nil, compress: false) { _ in }
-            return try unwrap(PDFDocument(url: single)?.page(at: 0), "扫描页")
+            return photo
         }
+        try checkEqual(Set(try scans.map { try Data(contentsOf: $0) }).count, 3, "三张同版式扫描件应有不同内容")
+        // 每次从原图生成指定页序，避免复制已脱离源文档的 PDFPage。
         func save(_ order: [Int], _ name: String) throws -> URL {
-            let document = PDFDocument()
-            for index in order { document.insert(try unwrap(pages[index].copy() as? PDFPage, "复制页"), at: document.pageCount) }
             let url = folder.appendingPathComponent(name)
-            try check(document.write(to: url), "写入扫描件")
+            let inputs = try order.map { try deliveryInput(scans[$0]) }
+            _ = try DeliveryExporter.export(inputs, to: url, parentIdentity: FileIdentity.read(folder),
+                                            maxBytes: nil, compress: false) { _ in }
             return url
         }
         let original = try save([0, 1, 2], "原序.pdf")

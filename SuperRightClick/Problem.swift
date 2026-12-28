@@ -16,10 +16,14 @@ struct Problem: Error, Equatable {
     /// 隔离操作失败时的实际恢复位置，可能是另一个编号名。
     var recoveryURL: URL?
 
-    static let gone = Problem(reason: L10n.text("原文件已经不在了"), isGone: true)
-    static let noPermission = Problem(reason: L10n.text("没有权限"), isWriteDenied: true)
-    static let parentChanged = Problem(reason: L10n.text("原来的文件夹已变化或暂时不可用，请恢复原文件夹后重试"))
-    static let cannotDeleteForever = Problem(reason: L10n.text("只支持彻底删除普通文件或符号链接，文件夹和包请移到废纸篓"))
+    static var gone: Problem { Problem(reason: L10n.text("原文件已经不在了"), isGone: true) }
+    static var noPermission: Problem { Problem(reason: L10n.text("没有权限"), isWriteDenied: true) }
+    static var parentChanged: Problem {
+        Problem(reason: L10n.text("原来的文件夹已变化或暂时不可用，请恢复原文件夹后重试"))
+    }
+    static var cannotDeleteForever: Problem {
+        Problem(reason: L10n.text("只支持彻底删除普通文件或符号链接，文件夹和包请移到废纸篓"))
+    }
 
     static func cannotWrite(_ folder: URL) -> Problem {
         Problem(reason: L10n.text("「%@」里没有写入权限", folder.lastPathComponent), isWriteDenied: true)

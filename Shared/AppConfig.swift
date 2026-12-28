@@ -294,11 +294,17 @@ struct ModuleToggles: Codable, Equatable {
     }
 }
 
+enum OperationFeedback: String, Codable {
+    case all, issuesOnly, off
+}
+
 struct AppConfig: Codable, Equatable {
     var templates: [TemplateItem]
     var openInApps: [OpenInApp]
     var folders: [FolderItem]
     var modules: ModuleToggles
+    var language: AppLanguage = .system
+    var operationFeedback: OperationFeedback = .all
     /// 新建文件后是否自动打开
     var autoOpenNewFile: Bool = true
     /// 创建后是否在访达中进入重命名（优先于自动打开）
@@ -453,18 +459,22 @@ private extension KeyedDecodingContainer {
 }
 
 extension OpenInApp {
+    mutating func localizeName(chinese: Bool) {
+        if id == "terminal", bundleID == "com.apple.Terminal" {
+            name = L10n.defaultName(name, source: "终端", chinese: chinese)
+        }
+    }
+
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(String.self, forKey: .id)
         bundleID = try c.decode(String.self, forKey: .bundleID)
         name = c.value(.name, or: id)
-        if id == "terminal", bundleID == "com.apple.Terminal" {
-            name = L10n.defaultName(name, source: "终端")
-        }
         symbol = c.value(.symbol, or: "app")
         launchMode = c.value(.launchMode, or: .openPath)
         category = c.value(.category, or: "editor")
         isEnabled = c.value(.isEnabled, or: true)
+        if decoder.codingPath.isEmpty { localizeName(chinese: L10n.isChinese) }
     }
 }
 
@@ -479,14 +489,18 @@ extension TemplateItem {
         kind = c.value(.kind, or: .suffix)
         builtinKey = try? c.decodeIfPresent(String.self, forKey: .builtinKey)
         customPath = try? c.decodeIfPresent(String.self, forKey: .customPath)
+        initialContent = try? c.decodeIfPresent(String.self, forKey: .initialContent)
+        isEnabled = c.value(.isEnabled, or: true)
+        if decoder.codingPath.isEmpty { localizeName(chinese: L10n.isChinese) }
+    }
+
+    mutating func localizeName(chinese: Bool) {
         let templateID = id
         if kind == .builtin, let original = ConfigStore.templateDefaults.first(where: { $0.id == templateID }),
            original.builtinKey == builtinKey, original.ext == ext {
-            name = L10n.defaultName(name, source: original.name)
-            baseName = L10n.defaultName(baseName, source: original.baseName)
+            name = L10n.defaultName(name, source: original.name, chinese: chinese)
+            baseName = L10n.defaultName(baseName, source: original.baseName, chinese: chinese)
         }
-        initialContent = try? c.decodeIfPresent(String.self, forKey: .initialContent)
-        isEnabled = c.value(.isEnabled, or: true)
     }
 }
 
@@ -496,11 +510,15 @@ extension FolderItem {
         id = try c.decode(String.self, forKey: .id)
         path = try c.decode(String.self, forKey: .path)
         name = c.value(.name, or: (path as NSString).lastPathComponent)
+        isEnabled = c.value(.isEnabled, or: true)
+        if decoder.codingPath.isEmpty { localizeName(chinese: L10n.isChinese) }
+    }
+
+    mutating func localizeName(chinese: Bool) {
         let folderID = id
         if let original = ConfigStore.folderDefaults.first(where: { "folder." + $0.1 == folderID }) {
-            name = L10n.defaultName(name, source: original.0)
+            name = L10n.defaultName(name, source: original.0, chinese: chinese)
         }
-        isEnabled = c.value(.isEnabled, or: true)
     }
 }
 
@@ -536,6 +554,21 @@ extension ModuleToggles {
 }
 
 extension AppConfig {
+    /// 访达进程的首选语言可能与主程序不同，传递主程序实际采用的语言。
+    var finderConfig: AppConfig {
+        var copy = self
+        copy.language = language.resolved
+        return copy
+    }
+
+    /// 单独解码的项目用当前语言，整份配置按自己的语言统一转换，避免切换时混用两种文字。
+    mutating func localizeDefaults() {
+        let chinese = language.resolved == .simplifiedChinese
+        for index in templates.indices { templates[index].localizeName(chinese: chinese) }
+        for index in openInApps.indices { openInApps[index].localizeName(chinese: chinese) }
+        for index in folders.indices { folders[index].localizeName(chinese: chinese) }
+    }
+
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let losses = decoder.userInfo[DecodeLosses.key] as? DecodeLosses
@@ -553,6 +586,8 @@ extension AppConfig {
         openInApps = list(.openInApps, or: ConfigStore.defaultOpenApps)
         folders = list(.folders, or: ConfigStore.defaultFolders)
         modules = c.value(.modules, or: ModuleToggles())
+        language = c.value(.language, or: .system)
+        operationFeedback = c.value(.operationFeedback, or: .all)
         autoOpenNewFile = c.value(.autoOpenNewFile, or: true)
         autoRenameNewFile = c.value(.autoRenameNewFile, or: true)
         quickPanelHotKey = c.value(.quickPanelHotKey, or: .defaultQuickPanel)
@@ -569,5 +604,6 @@ extension AppConfig {
             order.append(key)
         }
         moduleOrder = order
+        localizeDefaults()
     }
 }

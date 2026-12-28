@@ -1,5 +1,17 @@
 # 更新记录 · Changelog
 
+## 3.4.1 · 2026-12-28
+
+在「设置 → 通用」中可以调整两项偏好。
+
+- **界面语言**可选「跟随系统」「简体中文」或 English。设置页即时切换，访达下次打开右键菜单时同步。自定义模板和目录名称会保留。
+- **操作提示**默认「全部显示」。选「仅显示异常」可隐藏成功和进度浮窗，选「全部关闭」可关闭操作反馈浮窗。仍可从菜单栏或快捷面板撤销操作。删除确认、选中项信息和手动检查更新的结果仍会显示。
+
+Two new options are available in **Settings → General**.
+
+- **Language** lets you choose System Default, 简体中文 or English. Settings switches immediately, and Finder uses your choice the next time you open a context menu. Custom template and folder names are preserved.
+- **Action Feedback** defaults to Show All. Choose Issues Only to hide success and progress messages, or Off to silence action feedback. Undo remains available from the menu bar and Quick Panel. Delete confirmations, Selection Info and manual update results still appear.
+
 ## 3.4.0 · 2026-12-28
 
 - 在交付清单中打开「分件交付」，将同一批材料分配给对外版和内部版。两版可以分别设置顺序、附件、文件名、大小上限和图片压缩。

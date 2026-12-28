@@ -37,8 +37,10 @@ enum PrismUI {
 // MARK: - 配置模型
 
 final class ConfigModel: ObservableObject {
-    @Published var config: AppConfig {
-        didSet { if config != oldValue { save() } }
+    @Published private var current: AppConfig
+    var config: AppConfig {
+        get { current }
+        set { if newValue != current { save(newValue) } }
     }
     /// 设置出了问题或从损坏备份恢复时显示在顶部
     @Published var warning: String?
@@ -48,20 +50,25 @@ final class ConfigModel: ObservableObject {
     init() {
         var trouble: String?
         ConfigStore.onTrouble = { trouble = $0 }
-        config = ConfigStore.load()
+        current = ConfigStore.load()
+        L10n.apply(current.language)
         warning = trouble
         ConfigStore.onTrouble = nil
         damagedBackupURL = Self.latestDamagedBackup()
     }
 
-    private func save() {
+    private func save(_ config: AppConfig) {
         do {
             // 最近使用记录由主程序写入。两个模块在主线程串行保存各自负责的字段。
             var updated = config
             updated.lastChoices = ConfigStore.load().lastChoices
+            if updated.language != current.language { updated.localizeDefaults() }
             warning = try ConfigStore.save(updated)
-            // 通知主程序立即刷新热键与菜单栏状态
-            NotificationCenter.default.post(name: .srcConfigDidChange, object: nil)
+            L10n.apply(updated.language)
+            current = updated
+            NotificationCenter.default.post(name: .srcConfigDidChange, object: nil,
+                                            userInfo: ["language": updated.language.rawValue,
+                                                       "operationFeedback": updated.operationFeedback.rawValue])
         } catch {
             AppLog.write(L10n.text("设置没能保存"), error: error)
             warning = L10n.text("改动没能保存：%@", error.localizedDescription)
@@ -124,11 +131,12 @@ enum Pane: String, CaseIterable, Identifiable {
 // MARK: - 棱光设置主窗口
 
 struct SettingsView: View {
-    @StateObject private var model = ConfigModel()
+    @StateObject private var model: ConfigModel
     @State private var pane: Pane
     @Environment(\.colorScheme) private var colorScheme
 
-    init(initialPane: Pane = Pane.initial) {
+    init(initialPane: Pane = Pane.initial, model: ConfigModel = ConfigModel()) {
+        _model = StateObject(wrappedValue: model)
         _pane = State(initialValue: initialPane)
     }
 
@@ -146,6 +154,7 @@ struct SettingsView: View {
             }
             .background(PrismUI.windowBg)
         }
+        .id(model.config.language)
         .frame(minWidth: 616, idealWidth: 820, maxWidth: .infinity,
                minHeight: 500, idealHeight: 584, maxHeight: .infinity)
         .onReceive(NotificationCenter.default.publisher(for: .srcSelectSettingsPane)) { note in

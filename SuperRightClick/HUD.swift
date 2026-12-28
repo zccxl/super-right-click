@@ -402,12 +402,17 @@ final class PrismButton: NSButton {
     }
 }
 
-// MARK: - 棱光四态提示浮层 HUD
+// MARK: - 棱光提示浮层 HUD
 
-/// 操作完成后在鼠标旁展示的棱光四态浮层（进行中 / 纯通知穿透 / 可撤销交互 / 失败保底 ≥2.5 秒）。
+/// 在鼠标旁展示操作进度、结果和需要处理的问题。
 /// 绝不抢焦点；仅可撤销态开放鼠标交互并支持悬停停表与原地刷新。
 final class HUD {
     static let shared = HUD()
+    static var feedback: OperationFeedback = .all {
+        didSet {
+            if feedback != oldValue && feedback != .all { shared.filterNotices() }
+        }
+    }
 
     private let panel: NSPanel
     private let shadowHost = PrismShadowHost(margin: 26, cornerRadius: 19)
@@ -502,11 +507,37 @@ final class HUD {
         ])
     }
 
+    /// 切换设置时同步清理队列，避免旧提示在下一次操作时重新出现。
+    private func filterNotices() {
+        waiting.removeAll { !$0.shouldShow(in: Self.feedback) }
+        guard let currentNotice, !currentNotice.shouldShow(in: Self.feedback) else { return }
+        showNext()
+    }
+
+    private func showNext() {
+        timer?.invalidate()
+        timer = nil
+        fireDate = nil
+        holdUntil = .distantPast
+        remainingWhenHovered = nil
+        isHovered = false
+        isUndoing = false
+        if waiting.isEmpty {
+            presentationToken += 1
+            currentNotice = nil
+            isVisible = false
+            hide()
+        } else {
+            present(waiting.removeFirst())
+        }
+    }
+
     func show(_ notice: Notice) {
         if !Thread.isMainThread {
             DispatchQueue.main.async { self.show(notice) }
             return
         }
+        guard notice.shouldShow(in: Self.feedback) else { return }
         // 连续进度更新时原位平滑刷新进度条，不闪跳、不重置悬停态
         if isVisible, currentNotice?.kind == .working, notice.kind == .working,
            currentNotice?.jobID == notice.jobID {
@@ -634,7 +665,7 @@ final class HUD {
             hue = NSColor(srgbRed: 36 / 255, green: 235 / 255, blue: 214 / 255, alpha: 1)
         case .info, .working:
             hue = NSColor(srgbRed: 75 / 255, green: 164 / 255, blue: 252 / 255, alpha: 1)
-        case .failure:
+        case .attention, .failure:
             hue = NSColor(srgbRed: 251 / 255, green: 167 / 255, blue: 61 / 255, alpha: 1)
         }
         glass.accentHue = hue
@@ -654,31 +685,30 @@ final class HUD {
         let token = presentationToken
         onUndo { [weak self] result in
             DispatchQueue.main.async {
-                guard let self, self.presentationToken == token else { return }
+                guard let self else { return }
+                let response: Notice
+                switch result {
+                case .success(let message):
+                    response = Notice(kind: .success, title: message, seconds: 2.2)
+                case .failure(let problem):
+                    response = Notice(kind: .failure, title: L10n.text("没能撤销"), detail: problem.reason, seconds: 3.5)
+                }
+                guard self.presentationToken == token else {
+                    if response.kind == .failure { self.show(response) }
+                    return
+                }
+                guard response.shouldShow(in: Self.feedback) else { return self.showNext() }
                 self.isUndoing = false
                 self.isHovered = false
                 self.remainingWhenHovered = nil
-                switch result {
-                case .success(let message):
-                    let done = Notice(kind: .success, title: message, detail: nil, seconds: 2.2)
-                    self.currentNotice = done
-                    self.panel.ignoresMouseEvents = true
-                    self.hoverView.trackingEnabled = false
-                    self.fill(done)
-                    self.resizePreservingOrigin()
-                    self.advance(after: 2.2)
-                    self.announce(done)
-                case .failure(let problem):
-                    let fail = Notice(kind: .failure, title: L10n.text("没能撤销"), detail: problem.reason, seconds: 3.5)
-                    self.currentNotice = fail
-                    self.panel.ignoresMouseEvents = true
-                    self.hoverView.trackingEnabled = false
-                    self.fill(fail)
-                    self.resizePreservingOrigin()
-                    self.holdUntil = Date().addingTimeInterval(2.5)
-                    self.advance(after: 3.5)
-                    self.announce(fail)
-                }
+                self.currentNotice = response
+                self.panel.ignoresMouseEvents = true
+                self.hoverView.trackingEnabled = false
+                self.fill(response)
+                self.resizePreservingOrigin()
+                self.holdUntil = response.kind == .failure ? Date().addingTimeInterval(2.5) : .distantPast
+                self.advance(after: response.duration)
+                self.announce(response)
             }
         }
     }
@@ -708,14 +738,7 @@ final class HUD {
         let delay = max(seconds, 0.05)
         fireDate = Date().addingTimeInterval(delay)
         let timer = Timer(timeInterval: delay, repeats: false) { [weak self] _ in
-            guard let self else { return }
-            self.timer = nil
-            self.fireDate = nil
-            if self.waiting.isEmpty {
-                self.hide()
-            } else {
-                self.present(self.waiting.removeFirst())
-            }
+            self?.showNext()
         }
         RunLoop.main.add(timer, forMode: .common)
         self.timer = timer
@@ -730,8 +753,6 @@ final class HUD {
             panel.animator().alphaValue = 0
         } completionHandler: { [weak self] in
             guard let self, self.presentationToken == token else { return }
-            self.isVisible = false
-            self.currentNotice = nil
             self.panel.orderOut(nil)
         }
     }
@@ -811,7 +832,7 @@ private final class HUDStatusBadge: NSView {
         let tone: NSColor = switch kind {
         case .success: PrismStyle.green(dark: dark)
         case .info, .working: PrismStyle.blue(dark: dark)
-        case .failure: PrismStyle.amber(dark: dark)
+        case .attention, .failure: PrismStyle.amber(dark: dark)
         }
 
         let circle = bounds.insetBy(dx: 1, dy: 1)
@@ -851,7 +872,7 @@ private final class HUDStatusBadge: NSView {
         case .working:
             pathString = "M8 1.6A6.4 6.4 0 1 1 3 12M5 8l3 3 3-3M8 4v7"
             width = 1.65
-        case .failure:
+        case .attention, .failure:
             pathString = "M8 3v6M8 12v.2"
             width = 2.0
         case .success, .info:

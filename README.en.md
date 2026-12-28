@@ -8,9 +8,9 @@
 
 Select files in Finder and press **⌥R**. Press `R` to preview a batch rename, `F` to process images or merge PDFs, or `Z` to undo the last supported operation. Common actions also appear in the Finder context menu.
 
-**[Download 3.4.0 for Mac](https://github.com/zccxl/super-right-click/releases/download/v3.4.0/SuperRightClick-3.4.0.dmg)** · [SHA-256 checksum](https://github.com/zccxl/super-right-click/releases/download/v3.4.0/SuperRightClick-3.4.0.dmg.sha256) · [All releases](https://github.com/zccxl/super-right-click/releases)
+**[Download 3.4.1 for Mac](https://github.com/zccxl/super-right-click/releases/download/v3.4.1/SuperRightClick-3.4.1.dmg)** · [SHA-256 checksum](https://github.com/zccxl/super-right-click/releases/download/v3.4.1/SuperRightClick-3.4.1.dmg.sha256) · [All releases](https://github.com/zccxl/super-right-click/releases)
 
-Requires **macOS 14 or later** on Apple Silicon or Intel. Built with Swift, AppKit and SwiftUI. File processing runs locally. The interface follows your system language and supports English and Simplified Chinese.
+Requires **macOS 14 or later** on Apple Silicon or Intel. Built with Swift, AppKit and SwiftUI. File processing runs locally. Choose English or Simplified Chinese in Settings, or follow your system language by default.
 
 <p align="center">
   <img src="docs/demo-en.gif" width="640" alt="Press F to compare estimated sizes, convert three PNGs to JPG and undo the conversion to keep only the original files">
@@ -18,14 +18,14 @@ Requires **macOS 14 or later** on Apple Silicon or Intel. Built with Swift, AppK
 
 [View a still image of the Quick Panel](docs/quick-panel-en.png)
 
-## Install 3.4.0
+## Install 3.4.1
 
 The DMG contains a locally signed app without Apple notarization. You can use the download without a developer account. Some Macs restrict locally signed apps and Finder extensions.
 
 1. Save the DMG and its matching checksum file to the same directory. Open Terminal in that directory, run the following command and check for `OK`.
 
    ```sh
-   shasum -a 256 -c SuperRightClick-3.4.0.dmg.sha256
+   shasum -a 256 -c SuperRightClick-3.4.1.dmg.sha256
    ```
 
 2. Open the DMG, drag SuperRightClick to Applications, eject the image and launch it from Applications. When upgrading, let file operations finish and quit the previous version first.
@@ -35,7 +35,7 @@ The DMG contains a locally signed app without Apple notarization. You can use th
 
 ### Check for updates
 
-In 3.1.1 and later, choose **Check for Updates…** from the menu bar or open **Settings → General → Software Updates**. Automatic checks are off by default. When enabled, the app checks GitHub for stable releases at most once every 24 hours. A dot on the menu bar icon signals an update. You can read the notes, defer the reminder, skip a version or choose **Download on GitHub** to install the update manually. If you’re on 3.1.0, follow the steps above to install 3.4.0 directly.
+In 3.1.1 and later, choose **Check for Updates…** from the menu bar or open **Settings → General → Software Updates**. Automatic checks are off by default. When enabled, the app checks GitHub for stable releases at most once every 24 hours. A dot on the menu bar icon signals an update. You can read the notes, defer the reminder, skip a version or choose **Download on GitHub** to install the update manually. If you’re on 3.1.0, follow the steps above to install 3.4.1 directly.
 
 ### Build from source
 
@@ -76,6 +76,13 @@ Copy a few files into an empty folder. Select the copies and press `⌥R`, then 
 | `Z` | Undo the last supported operation |
 
 **One undo record is kept in memory until the app quits.** File identity and change checks can prevent undo when a file has been replaced, edited or moved into a conflicting location. Permanent deletion is irreversible.
+
+### What’s new in 3.4.1
+
+Two new options are available in **Settings → General**.
+
+- **Language** lets you choose System Default, 简体中文 or English. Settings switches immediately, and Finder uses your choice the next time you open a context menu. Custom template and folder names are preserved.
+- **Action Feedback** defaults to Show All. Choose Issues Only to hide success and progress messages, or Off to silence action feedback. Undo remains available from the menu bar and Quick Panel. Delete confirmations, Selection Info and manual update results still appear.
 
 ### What’s new in 3.4.0
 

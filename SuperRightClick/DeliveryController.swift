@@ -9,7 +9,11 @@ final class DeliveryController {
     private var exporting: DeliveryCancellation?
     private var waiting: [DeliveryItem] = []
     private var suggestedSources = Set<UUID>()
-    private lazy var window = DeliveryWindow { [weak self] action in self?.handle(action) }
+    private lazy var window = makeWindow()
+
+    private func makeWindow() -> DeliveryWindow {
+        DeliveryWindow { [weak self] action in self?.handle(action) }
+    }
 
     var summary: String? {
         let review = state.review
@@ -25,6 +29,8 @@ final class DeliveryController {
     }
 
     func open(_ urls: [URL], selected: [FileSelection]?) {
+        // 忙碌时窗口可能还有待提交的输入，等空闲且重新打开时再替换旧语言的控件。
+        if !state.busy && window.needsLanguageRefresh { window = makeWindow() }
         if urls.isEmpty {
             render()
         } else {

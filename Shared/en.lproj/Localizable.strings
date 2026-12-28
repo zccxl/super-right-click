@@ -72,6 +72,14 @@
 
 /* GeneralPane */
 "通用" = "General";
+"界面语言" = "Language";
+"同时用于访达右键菜单" = "Also used in Finder context menus";
+"跟随系统" = "System Default";
+"操作提示" = "Action Feedback";
+"控制鼠标旁的提示浮窗" = "Show alerts near the pointer";
+"全部显示" = "Show All";
+"仅显示异常" = "Issues Only";
+"全部关闭" = "Off";
 "之前检测到配置文件损坏，已保留原文件副本。" = "A backup of your damaged settings is available.";
 "查看副本" = "Show Backup";
 "快捷面板" = "Quick Panel";

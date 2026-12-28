@@ -99,14 +99,16 @@ final class UpdateController: NSObject {
                     if newer {
                         present(release)
                     } else {
-                        HUD.shared.show(Notice(kind: .success, title: L10n.text("已是最新版本 %@", installed)))
+                        HUD.shared.show(Notice(kind: .success, title: L10n.text("已是最新版本 %@", installed),
+                                               isQueryResult: true))
                     }
                 }
             } catch {
                 guard !Task.isCancelled else { return }
                 if manual {
                     HUD.shared.show(Notice(kind: .failure, title: L10n.text("未能检查更新"),
-                                           detail: L10n.text("请检查网络连接，稍后重试或查看 GitHub 发布页。")))
+                                           detail: L10n.text("请检查网络连接，稍后重试或查看 GitHub 发布页。"),
+                                           isQueryResult: true))
                 }
             }
             request = nil

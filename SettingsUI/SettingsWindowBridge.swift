@@ -16,7 +16,8 @@ public func createSettingsWindowForPane(_ paneName: UnsafePointer<CChar>) -> Uns
 }
 
 private func buildSettingsWindow(initialPane: Pane) -> UnsafeMutableRawPointer {
-    let host = NSHostingController(rootView: SettingsView(initialPane: initialPane))
+    let model = ConfigModel()
+    let host = NSHostingController(rootView: SettingsView(initialPane: initialPane, model: model))
     let window = NSWindow(contentViewController: host)
     window.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
     window.title = L10n.text("超右设置")
@@ -34,6 +35,7 @@ private func buildSettingsWindow(initialPane: Pane) -> UnsafeMutableRawPointer {
 /// S2 批量改名工作台窗口导出
 @_cdecl("src_createBatchRenameWindow")
 public func createBatchRenameWindow(_ pathsJSON: UnsafePointer<CChar>) -> UnsafeMutableRawPointer {
+    L10n.apply(ConfigStore.load().language)
     let json = String(cString: pathsJSON)
     let paths = (try? JSONDecoder().decode([String].self, from: Data(json.utf8))) ?? []
     let urls = paths.map { URL(fileURLWithPath: $0) }

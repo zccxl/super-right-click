@@ -8,7 +8,7 @@ extension Notification.Name {
     static let srcUpdateStatusChanged = Notification.Name("com.zxl.superrightclick.updateStatusChanged")
     static let srcRequestUpdateStatus = Notification.Name("com.zxl.superrightclick.requestUpdateStatus")
 
-    /// 设置界面保存了配置（热键、目录、开关等变更），主程序立即刷新热键与状态
+    /// 设置已保存。language 和 operationFeedback 跨模块传递各自的原始字符串值。
     static let srcConfigDidChange = Notification.Name("com.zxl.superrightclick.configDidChange")
 
     /// 设置窗口已打开时切换到指定页签；userInfo["pane"] 为 Pane.rawValue

@@ -144,8 +144,37 @@ struct GeneralPane: View {
                 }
             }
 
-            // 快捷面板热键设置
             PrismGroup {
+                HStack(spacing: 10) {
+                    RowLabel(title: L10n.text("界面语言"), detail: L10n.text("同时用于访达右键菜单"))
+                    Spacer()
+                    Picker(L10n.text("界面语言"), selection: $model.config.language) {
+                        Text(L10n.text("跟随系统")).tag(AppLanguage.system)
+                        Text("简体中文").tag(AppLanguage.simplifiedChinese)
+                        Text("English").tag(AppLanguage.english)
+                    }
+                    .labelsHidden()
+                    .fixedSize()
+                }
+                .frame(minHeight: 48)
+
+                Divider().overlay(PrismUI.line)
+
+                HStack(spacing: 10) {
+                    RowLabel(title: L10n.text("操作提示"), detail: L10n.text("控制鼠标旁的提示浮窗"))
+                    Spacer()
+                    Picker(L10n.text("操作提示"), selection: $model.config.operationFeedback) {
+                        Text(L10n.text("全部显示")).tag(OperationFeedback.all)
+                        Text(L10n.text("仅显示异常")).tag(OperationFeedback.issuesOnly)
+                        Text(L10n.text("全部关闭")).tag(OperationFeedback.off)
+                    }
+                    .labelsHidden()
+                    .fixedSize()
+                }
+                .frame(minHeight: 48)
+
+                Divider().overlay(PrismUI.line)
+
                 HStack(spacing: 10) {
                     RowLabel(title: L10n.text("快捷面板"), detail: L10n.text("只在访达里有效，不占用其他 App 的快捷键"))
                     Spacer()

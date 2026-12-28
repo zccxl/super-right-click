@@ -32,8 +32,6 @@ final class StatusBarController: NSObject {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         item.button?.image = idleIcon
         item.button?.imagePosition = .imageOnly
-        item.button?.toolTip = L10n.text("超右 · 棱光")
-        item.button?.setAccessibilityLabel(L10n.text("超右"))
         item.button?.target = self
         item.button?.action = #selector(togglePopover)
         statusItem = item
@@ -77,6 +75,7 @@ final class StatusBarController: NSObject {
         if statusItem?.button?.image !== image { statusItem?.button?.image = image }
         updateDot.isHidden = updateVersion == nil
         let detail = updateVersion.map { L10n.text("发现新版本 %@", $0) }
+        statusItem?.button?.setAccessibilityLabel(L10n.text("超右"))
         statusItem?.button?.toolTip = detail ?? (isBusy ? L10n.text("超右 · 正在处理任务") : L10n.text("超右 · 棱光"))
         statusItem?.button?.setAccessibilityHelp(detail)
     }

@@ -18,6 +18,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         // 要在通道启动之前判断：扩展一连上来就会读取配置，顺手把默认配置建出来
         let firstLaunch = !FileManager.default.fileExists(atPath: ConfigStore.configURL.path)
+        let config = ConfigStore.load()
+        L10n.apply(config.language)
+        HUD.feedback = config.operationFeedback
 
         ActionServer.shared.onOpenBatchRename = { [weak self] urls in
             self?.showBatchRename(urls: urls)
@@ -39,7 +42,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         configObserver = NotificationCenter.default.addObserver(
             forName: .srcConfigDidChange, object: nil, queue: .main
-        ) { _ in
+        ) { [weak self] note in
+            if let raw = note.userInfo?["operationFeedback"] as? String,
+               let feedback = OperationFeedback(rawValue: raw) {
+                HUD.feedback = feedback
+            }
+            if let raw = note.userInfo?["language"] as? String,
+               let language = AppLanguage(rawValue: raw), L10n.apply(language) {
+                self?.installMainMenu()
+                self?.settingsWindow?.title = L10n.text("超右设置")
+                self?.batchRenameWindow?.title = L10n.text("批量改名")
+            }
             HotKeyCenter.shared.reloadFromConfig()
             ActionServer.shared.refreshMenuFolders()
             StatusBarController.shared.refreshIcon()
@@ -48,7 +61,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         quitGracefullyOnTerminate()
 
         if firstLaunch {
-            _ = ConfigStore.load()
             showSettings(pane: "welcome")
         }
 
@@ -158,7 +170,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func showBatchRename(urls: [URL]) {
         guard !urls.isEmpty else {
-            HUD.shared.show(Notice(kind: .info, title: L10n.text("请先选中要改名的文件")))
+            HUD.shared.show(Notice(kind: .attention, title: L10n.text("请先选中要改名的文件")))
             return
         }
         batchRenameWindow?.close()

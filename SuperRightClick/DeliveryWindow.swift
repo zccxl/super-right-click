@@ -5,6 +5,8 @@ import UniformTypeIdentifiers
 /// 原生 AppKit「交付清单」窗口：延续棱光视觉语言，只发送 DeliveryAction，不持有业务状态。
 final class DeliveryWindow: NSObject, NSWindowDelegate, NSTableViewDataSource, NSTableViewDelegate, NSTextFieldDelegate {
     private let onAction: (DeliveryAction) -> Void
+    private let usesChinese = L10n.isChinese
+    var needsLanguageRefresh: Bool { !window.isVisible && usesChinese != L10n.isChinese }
     private var state = DeliveryViewState()
 
     private let window: DeliveryHostWindow

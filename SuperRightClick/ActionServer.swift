@@ -50,7 +50,7 @@ final class ActionServer: AppEngineProtocol {
                 if let completion {
                     completion(.failure(problem))
                 } else {
-                    self.show(.info, L10n.text("没有可撤销的操作"))
+                    self.show(.attention, L10n.text("没有可撤销的操作"))
                 }
             }
             return
@@ -224,7 +224,7 @@ final class ActionServer: AppEngineProtocol {
                 return try? JSONEncoder().encode(ChannelResponse(op: .prepareSelection))
             }
             let undo = UndoCenter.shared.current
-            let config = ConfigStore.load()
+            let config = ConfigStore.load().finderConfig
             let paths = config.folders.filter(\.isEnabled).map(\.path)
             let probe = FolderProbe.shared
             var status: [String: FolderProbe.Status] = [:]
@@ -273,7 +273,7 @@ final class ActionServer: AppEngineProtocol {
             DeliveryController.shared.open([], selected: nil)
         case .moveTo, .copyTo, .cut, .trash, .deleteForever, .delivery, .toggleHiddenItem:
             guard let batch = selections.lookup(action.selectionID) else {
-                return show(.info, L10n.text("超右已就绪，请重新打开右键菜单或快捷面板"))
+                return show(.attention, L10n.text("超右已就绪，请重新打开右键菜单或快捷面板"))
             }
             if let failure = batch.failure {
                 show(.failure, L10n.text("无法核实「%@」", failure.url.lastPathComponent), failure.problem.reason)
@@ -291,7 +291,7 @@ final class ActionServer: AppEngineProtocol {
             case .deleteForever: confirmDelete(urls, selection: batch.files)
             default:
                 guard let path = action.payload, let confirmed = action.confirmedFolder else {
-                    return show(.info, L10n.text("请重新打开右键菜单或快捷面板后再试"))
+                    return show(.attention, L10n.text("请重新打开右键菜单或快捷面板后再试"))
                 }
                 let copying = action.kind == .copyTo
                 transfer(batch.files, to: URL(fileURLWithPath: path, isDirectory: true),
@@ -300,7 +300,7 @@ final class ActionServer: AppEngineProtocol {
             }
         case .pasteHere: paste(into: urls.first, id: action.payload, selection: selections.lookup(action.selectionID))
         case .cancelCut:
-            guard let id = action.payload else { return show(.info, L10n.text("请重新打开菜单后再试")) }
+            guard let id = action.payload else { return show(.attention, L10n.text("请重新打开菜单后再试")) }
             saveCut([], replacing: id)
         case .copyPath: copyText(urls.map(\.path), L10n.text("路径"))
         case .copyPathFormatted: copyPathFormatted(urls, payload: action.payload)
@@ -318,8 +318,8 @@ final class ActionServer: AppEngineProtocol {
         }
     }
 
-    private func show(_ kind: Notice.Kind, _ title: String, _ detail: String? = nil, seconds: Double? = nil) {
-        show(Notice(kind: kind, title: title, detail: detail, seconds: seconds))
+    private func show(_ kind: Notice.Kind, _ title: String, _ detail: String? = nil) {
+        show(Notice(kind: kind, title: title, detail: detail))
     }
 
     private func show(_ notice: Notice) {
@@ -528,7 +528,7 @@ final class ActionServer: AppEngineProtocol {
         if config.autoRenameNewFile {
             RenameBridge.begin(url, expected: output.snapshot?.root.identity) { outcome in
                 if case .stopped(let reason) = outcome {
-                    let notice = Notice(kind: .info, title: created, detail: reason)
+                    let notice = Notice(kind: .attention, title: created, detail: reason)
                     self.show(self.undoable(notice, id: undoID))
                 }
             }
@@ -725,14 +725,14 @@ final class ActionServer: AppEngineProtocol {
     private func paste(into folder: URL?, id: String?, selection: ActionSelection?) {
         guard let id, let folder, let target = selection?.folder,
               target.path.utf8.elementsEqual(folder.path.utf8), target.identity.isDirectory else {
-            return show(.info, L10n.text("请重新打开右键菜单或快捷面板后再试"))
+            return show(.attention, L10n.text("请重新打开右键菜单或快捷面板后再试"))
         }
         let job = begin(L10n.text("正在核对剪切记录"))
         cuts.claim(id) { result in
             defer { self.end(job) }
             switch result {
             case .failure(let problem):
-                self.show(.info, problem.reason)
+                self.show(.attention, problem.reason)
             case .success(let board):
                 self.transfer(board.files, to: folder, .move, L10n.text("粘贴"),
                               cutID: id, expectedFolder: target.identity) { report in
@@ -937,7 +937,8 @@ final class ActionServer: AppEngineProtocol {
             let size = ByteCountFormatter.string(fromByteCount: summary.bytes, countStyle: .file)
             let what = urls.count == 1 ? L10n.text("「%@」", urls[0].lastPathComponent) : L10n.text("选中的 %@ 项", urls.count)
             let inside = summary.folders == 0 ? nil : L10n.text("%@ 个文件，%@ 个文件夹", summary.files, summary.folders)
-            self.show(.info, L10n.text("%@共 %@", what, size), inside, seconds: 6)
+            self.show(Notice(kind: .info, title: L10n.text("%@共 %@", what, size),
+                             detail: inside, seconds: 6, isQueryResult: true))
         }
     }
 
@@ -996,7 +997,7 @@ final class ActionServer: AppEngineProtocol {
         let request = ImageConvertRequest.decode(payload: payload) ?? ImageConvertRequest(preset: .jpg)
         let images = MediaFileClassifier.images(in: urls)
         guard !images.isEmpty else {
-            return show(.info, L10n.text("请先选中图片"), L10n.text("支持 JPG、PNG、HEIC、WebP、TIFF、BMP、GIF"))
+            return show(.attention, L10n.text("请先选中图片"), L10n.text("支持 JPG、PNG、HEIC、WebP、TIFF、BMP、GIF"))
         }
         recordLastImageChoice(preset: request.preset, quality: request.quality)
         let title = request.preset == .compressStandard || request.preset == .compressSmall
@@ -1026,9 +1027,9 @@ final class ActionServer: AppEngineProtocol {
         if failed.isEmpty {
             if products.isEmpty {
                 if skipped.isEmpty {
-                    show(.info, L10n.text("没有处理任何图片"))
+                    show(.attention, L10n.text("没有处理任何图片"))
                 } else {
-                    show(.info, L10n.text("已跳过 %@ 张图片", skipped.count), skipDetail)
+                    show(.attention, L10n.text("已跳过 %@ 张图片", skipped.count), skipDetail)
                 }
                 return
             }
@@ -1040,7 +1041,7 @@ final class ActionServer: AppEngineProtocol {
             case .compressStandard: title = L10n.text("已压缩 %@ 张图片", products.count)
             case .compressSmall: title = L10n.text("已压缩 %@ 张图片", products.count)
             }
-            let notice = Notice(kind: .success, title: title, detail: skipDetail)
+            let notice = Notice(kind: skipped.isEmpty ? .success : .attention, title: title, detail: skipDetail)
             show(undoable(notice, id: undoID))
             return
         }
@@ -1085,7 +1086,7 @@ final class ActionServer: AppEngineProtocol {
     private func mergePDFs(_ urls: [URL]) {
         let pdfs = MediaFileClassifier.pdfs(in: urls)
         guard pdfs.count >= 2 else {
-            return show(.info, L10n.text("至少要选两份 PDF 才能合并"))
+            return show(.attention, L10n.text("至少要选两份 PDF 才能合并"))
         }
         inBackgroundWithProgress(L10n.text("正在合并 PDF")) { progress in
             MediaOps.mergePDFs(pdfs) { completed, total in
