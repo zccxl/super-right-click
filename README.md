@@ -8,7 +8,7 @@
 
 在访达中选中文件，按 **⌥R**。接着按 `R` 预览批量改名，按 `F` 压缩图片或合并 PDF，按 `Z` 撤销最近一笔支持的操作。常用动作也可以从右键菜单打开。
 
-**[下载 3.1.2 通用版 DMG](https://github.com/zccxl/super-right-click/releases/download/v3.1.2/SuperRightClick-3.1.2.dmg)** · [SHA-256 校验文件](https://github.com/zccxl/super-right-click/releases/download/v3.1.2/SuperRightClick-3.1.2.dmg.sha256) · [所有版本](https://github.com/zccxl/super-right-click/releases)
+**[下载 3.4.0 通用版 DMG](https://github.com/zccxl/super-right-click/releases/download/v3.4.0/SuperRightClick-3.4.0.dmg)** · [SHA-256 校验文件](https://github.com/zccxl/super-right-click/releases/download/v3.4.0/SuperRightClick-3.4.0.dmg.sha256) · [所有版本](https://github.com/zccxl/super-right-click/releases)
 
 支持 **macOS 14 及以上**、Apple Silicon 与 Intel。超右用 Swift、AppKit 和 SwiftUI 编写，文件处理在本机完成。界面跟随系统语言，支持简体中文和英文。
 
@@ -18,14 +18,14 @@
 
 [查看静态快捷面板截图](docs/quick-panel.png)
 
-## 安装 3.1.2
+## 安装 3.4.0
 
 安装包使用本地代码签名，未经 Apple 公证。下载使用无需开发者账号。部分 Mac 的安全策略可能会限制应用或访达扩展。
 
 1. 下载上面的 DMG 和校验文件，放到同一个文件夹。打开终端，进入该文件夹，运行下列命令并确认结果为 `OK`。
 
    ```sh
-   shasum -a 256 -c SuperRightClick-3.1.2.dmg.sha256
+   shasum -a 256 -c SuperRightClick-3.4.0.dmg.sha256
    ```
 
 2. 打开 DMG，将超右拖入「应用程序」，推出映像，再从「应用程序」启动。升级时，先等文件操作完成并退出旧版。
@@ -35,7 +35,7 @@
 
 ### 检查更新
 
-从 3.1.1 起，可在菜单栏点击「检查更新…」，或打开「设置 → 通用 → 软件更新」。自动检查默认关闭，开启后每 24 小时最多检查一次 GitHub 正式版。发现新版时菜单栏图标会出现提示点。可以查看发布说明、稍后提醒、跳过该版本，或点「前往下载」并手动安装。使用 3.1.0 的用户可按上面的步骤直接安装 3.1.2。
+从 3.1.1 起，可在菜单栏点击「检查更新…」，或打开「设置 → 通用 → 软件更新」。自动检查默认关闭，开启后每 24 小时最多检查一次 GitHub 正式版。发现新版时菜单栏图标会出现提示点。可以查看发布说明、稍后提醒、跳过该版本，或点「前往下载」并手动安装。使用 3.1.0 的用户可按上面的步骤直接安装 3.4.0。
 
 ### 从源码运行
 
@@ -77,7 +77,7 @@ SIGN_IDENTITY="SuperRightClick Local" make install
 
 **撤销只保留一笔，退出主程序后清空。** 文件名冲突、同名替换或操作后内容被修改时，超右会检查文件身份和状态，部分操作可能被拒绝。彻底删除无法撤销。
 
-### 从源码试用 3.4.0
+### 3.4.0 新功能
 
 **搬运预览**　按 `S` 移动、`C` 复制，或使用右键粘贴。遇到重名、跨卷或文件变化时，先核对原路径和预计落点，再勾选要执行的项目。粘贴时跳过的文件会保留在剪切记录里。目标被占用后请重新选择。
 

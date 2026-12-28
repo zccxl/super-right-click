@@ -1,6 +1,6 @@
 # 更新记录 · Changelog
 
-## 3.4.0 · 开发版 / Unreleased
+## 3.4.0 · 2026-12-28
 
 - 在交付清单中打开「分件交付」，将同一批材料分配给对外版和内部版。两版可以分别设置顺序、附件、文件名、大小上限和图片压缩。
 - 标为「仅限内部」的材料及其硬链接会阻止对外导出。导出前在本机检查批注、表单、照片定位等信息，对外版有提醒时需要确认。
@@ -8,14 +8,14 @@
 
 Use **Split…** in the Delivery Checklist to prepare external and internal versions from shared files. Each version has its own order, attachments, PDF name, size limit and compression setting. Internal-only files and their hard links block external export. Review local privacy notices before exporting. The app saves changed versions together after checking the actual size of each PDF and its attachments. Undo applies to that batch.
 
-## 3.3.0 · 开发版 / Unreleased
+## 3.3.0 · 随 3.4.0 发布 / Included in 3.4.0
 
 - 移动、复制和粘贴遇到重名、跨卷或文件变化时可逐项预览，核对目标路径并选择要执行的文件。落盘时独占创建并按批次撤销。
 - 交付清单支持拖放换件、行间插入和同名补件建议。换件后可直接查看页码变化。
 
 Preview conflicts, cross-volume transfers and changed items before moving, copying or pasting. Drop files onto checklist rows to replace them, insert between rows and confirm matches for missing documents.
 
-## 3.2.1 · 开发版 / Unreleased
+## 3.2.1 · 随 3.4.0 发布 / Included in 3.4.0
 
 - 跨卷移动在发布副本前后核对文件，成功后将原件移到源卷废纸篓。检测到并发改动时保留原件，提示核对两处文件。目录复制会复核子项，移动、复制、剪切和移到废纸篓会拦截父子重叠选区。
 - 普通合并和交付清单都会检查不同 PDF 之间的同名表单字段。交付清单支持取消导出，发布前重查必需附件，更新换版、移除和撤销状态。
@@ -24,7 +24,7 @@ Preview conflicts, cross-volume transfers and changed items before moving, copyi
 
 Cross-volume moves now verify the copy and retain the source in the original volume’s Trash. Changes detected during publication leave the source recoverable. Both PDF workflows check for conflicting form fields. Delivery exports support cancellation, recheck required attachments, remove photo location and author information, and use less memory for long text PDFs. This version also improves keyboard navigation, rename retries and backup reporting.
 
-## 3.2.0 · 开发版 / Unreleased
+## 3.2.0 · 随 3.4.0 发布 / Included in 3.4.0
 
 - 新增交付清单。通过访达右键、快捷面板 `J` 或菜单栏跨目录收集 PDF 和图片，检查缺件与重复项，按顺序导出。换件时比较页码与大小，另存新版后可撤销本次导出。
 - 3.1.3 安全与性能修复同步纳入。文件夹和包改用废纸篓，移动、剪切和撤销核对文件与目录身份。批量改名保留失败项的原序号，图片处理识别多帧和多页文件。
