@@ -18,7 +18,7 @@
 ## 数据保存在什么地方
 
 - 主程序配置位于 `~/Library/Application Support/SuperRightClick/`。`config.json` 和 `config.backup.json` 保存目录、最近选择、模板正文、菜单、打开方式和快捷键等信息。解析异常时会保留带时间戳的配置副本。
-- 访达扩展在自己的沙盒偏好设置中缓存最近一次同步的配置（`lastConfig`），包括目录和模板。首次打开菜单时可以先显示缓存内容。扩展容器路径为 `~/Library/Containers/com.zxl.superrightclick.FinderExtension/`。
+- 访达扩展在自己的沙盒偏好设置中缓存最近一次同步的配置（`lastConfig`），包括目录和模板的菜单信息。自 3.4.2 起，主程序在同步前会移除模板正文及自定义模板的源文件路径。首次打开菜单时可以先显示缓存内容。扩展容器路径为 `~/Library/Containers/com.zxl.superrightclick.FinderExtension/`。
 - `cutboard.json` 暂存剪切文件的路径和文件身份信息。粘贴成功、取消剪切或重新剪切时更新或清除。部分失败的项目可能保留待重试，退出应用后仍可存在。
 - 交付清单的材料路径、分件设置和换版记录保存在本次运行的内存中。选择「清空文件引用」可保留材料名称和分配规则，退出应用后清除清单。导出的成品保存在你选择的目录中。
 - 撤销记录存于主程序内存，记录最近一笔可撤销操作。执行撤销、被新记录替换或退出应用时清除。原文件与输出仍保存在用户选择的文件系统位置。
@@ -53,6 +53,6 @@ Photo pages remove location, author and description metadata. PDF pages may reta
 
 Manual checks and optional background checks contact GitHub over HTTPS for the latest stable release. The app falls back to the release’s `update.json` attachment if the API is unavailable. Background checks are off by default and run at most once every 24 hours when enabled. GitHub and its download service receive your IP address and normal request headers. The app sends no selected files, paths, preferences, device IDs or account credentials. Update preferences, the last attempt, skipped version and pending release notes are stored locally. Downloads open in your browser for manual installation.
 
-Processing runs locally. There are no accounts, analytics or automatic crash uploads. The sandboxed Finder extension sends action requests and paths to the app over IPv4 loopback. The app checks the connecting process and its signature. Configured folders, templates, preferences and pending cuts persist in Application Support. The extension caches the last configuration in its sandbox preferences. The latest undo record lives in memory. Logs rotate locally. Remove private details before sharing excerpts, especially from older builds.
+Processing runs locally. There are no accounts, analytics or automatic crash uploads. The sandboxed Finder extension sends action requests and paths to the app over IPv4 loopback. The app checks the connecting process and its signature. Configured folders, templates, preferences and pending cuts persist in Application Support. The extension caches the last configuration in its sandbox preferences. Starting in 3.4.2, the app removes template contents and custom template source paths before syncing with the extension. The latest undo record lives in memory. Logs rotate locally. Remove private details before sharing excerpts, especially from older builds.
 
 Finder automation reads selections on demand. Accessibility supports Finder keystrokes. Full Disk Access is optional for protected locations and some Trash restores. Open at Login is opt-in on new installations. Upgrades keep your existing login item setting. To uninstall, disable login and the extension, finish pending operations, quit and remove the app. The paths above identify its local configuration and logs. External apps, cloud folders and the system clipboard follow their own settings.

@@ -224,14 +224,16 @@ final class ActionServer: AppEngineProtocol {
                 return try? JSONEncoder().encode(ChannelResponse(op: .prepareSelection))
             }
             let undo = UndoCenter.shared.current
-            let config = ConfigStore.load().finderConfig
-            let paths = config.folders.filter(\.isEnabled).map(\.path)
+            let snapshot = ConfigStore.snapshot()
+            let unchanged = snapshot.revision != nil && snapshot.revision == request.configRevision
+            let paths = snapshot.config.folders.filter(\.isEnabled).map(\.path)
             let probe = FolderProbe.shared
             var status: [String: FolderProbe.Status] = [:]
             for path in paths { status[path] = probe.status(path) }
             probe.refresh(paths)
             return try? JSONEncoder().encode(ChannelResponse(
-                op: .sync, config: config, undoTitle: undo?.title, undoID: undo?.id,
+                op: .sync, config: unchanged ? nil : snapshot.config.finderConfig,
+                configRevision: snapshot.revision, undoTitle: undo?.title, undoID: undo?.id,
                 cutSummary: cuts.snapshot?.summary(for: request.folder),
                 canDeleteForever: selection?.canDeleteForever, folderStatus: status))
         case .action:

@@ -78,6 +78,20 @@ extension TestCore {
             try checkEqual(found.merged, [], "图片合并时附带信息已去掉：\(name)")
         }
         try checkEqual(notes(Data("坏图".utf8), "损坏.jpg", in: folder).separate, ["读不出附带信息，请人工核对"])
+
+        let url = folder.appendingPathComponent("同名换件.jpg")
+        try photo().write(to: url)
+        var item = DeliveryItem(label: "照片", included: false, url: url)
+        var privacy = SplitPrivacy()
+        item.version = try FileIdentity.version(of: url)
+        try check(privacy.inspect([item]).isEmpty, "普通照片")
+        try photo([kCGImagePropertyGPSDictionary: gps]).write(to: url, options: .atomic)
+        item.version = try FileIdentity.version(of: url)
+        try checkEqual(privacy.inspect([item])[item.id], [location], "同路径换件重新扫描")
+        item.included = true
+        try check(privacy.inspect([item]).isEmpty, "改成合并不能沿用附件提醒")
+        item.included = false
+        try checkEqual(privacy.inspect([item])[item.id], [location], "恢复附件仍提示定位")
     }
 
     // MARK: - PDF

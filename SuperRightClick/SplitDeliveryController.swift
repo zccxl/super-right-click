@@ -31,6 +31,7 @@ final class SplitDeliveryController {
         revision = UUID()
         state.checking = false
         state.parts.removeAll()
+        state.privacyCheck = SplitPrivacy()
     }
 
     func sourcesWillChange() {
@@ -94,7 +95,7 @@ final class SplitDeliveryController {
             guard !state.checking else { return }
             state.draft.acknowledged = confirmed
             return render()
-        case .check: break
+        case .check: return refresh()
         case .export(let folder): return export(to: folder)
         case .cancel, .configure: return
         case .reveal(let url):
@@ -102,13 +103,16 @@ final class SplitDeliveryController {
             return
         case .undo: return undo()
         }
-        refresh()
+        // 只调整分配、顺序或内部限制时仍逐个核对文件版本，省去对同一原件的重复扫描。
+        refresh(reusePrivacy: true)
     }
 
     /// 连续勾选只保留最后一次待检查的快照。过期的检查不能覆盖后续输入。
-    private func refresh(message: String = "", error: Bool = false) {
+    private func refresh(message: String = "", error: Bool = false, reusePrivacy: Bool = false) {
         guard window != nil else { return }
         scheduled?.cancel()
+        let startImmediately = reusePrivacy && !state.checking
+        if !reusePrivacy { state.privacyCheck = SplitPrivacy() }
         let id = UUID()
         revision = id
         state.checking = true
@@ -119,8 +123,9 @@ final class SplitDeliveryController {
         guard !refreshingSources else { return }
         let draft = state.draft
         let baseline = history
+        let privacyCheck = state.privacyCheck
         let job = DispatchWorkItem {
-            let result = SplitReview.inspect(draft, previous: baseline)
+            let result = SplitReview.inspect(draft, previous: baseline, reusing: privacyCheck)
             DispatchQueue.main.async {
                 guard self.revision == id else { return }
                 self.scheduled = nil
@@ -137,7 +142,11 @@ final class SplitDeliveryController {
             }
         }
         scheduled = job
-        checks.asyncAfter(deadline: .now() + 0.08, execute: job)
+        if startImmediately {
+            checks.async(execute: job)
+        } else {
+            checks.asyncAfter(deadline: .now() + 0.08, execute: job)
+        }
     }
 
     private func export(to folder: URL) {

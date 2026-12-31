@@ -53,14 +53,17 @@ final class DeliveryController {
             if case .cancelExport = action { exporting?.cancel() }
             return
         }
-        var items = state.review.items
+        // 文件名、上限、压缩开关等操作只改导出设置，无需复制整份材料。
+        var items: [DeliveryItem]
         switch action {
         case .append(let urls):
-            items += newItems(urls)
+            items = state.review.items + newItems(urls)
         case .insert(let index, let urls):
-            guard !urls.isEmpty, (0...items.count).contains(index) else { return }
+            guard !urls.isEmpty, (0...state.review.rows.count).contains(index) else { return }
+            items = state.review.items
             items.insert(contentsOf: newItems(urls), at: index)
         case .acceptSuggestion:
+            items = state.review.items
             guard let suggestion = state.suggestion,
                   let target = items.firstIndex(where: { $0.id == suggestion.targetID && $0.url == nil }),
                   let source = items.firstIndex(where: { $0.id == suggestion.sourceID }),
@@ -88,9 +91,10 @@ final class DeliveryController {
             NSWorkspace.shared.activateFileViewerSelecting([url])
             return
         case .addRequirement:
+            items = state.review.items
             items.append(DeliveryItem(label: L10n.text("材料 %@", items.count + 1)))
         case .rename(let id, let text):
-            guard let index = items.firstIndex(where: { $0.id == id }) else { return }
+            guard let index = state.review.rows.firstIndex(where: { $0.item.id == id }) else { return }
             let label = text.trimmingCharacters(in: .whitespacesAndNewlines)
             if label.isEmpty { return render() }
             state.review.rows[index].item.label = label
@@ -101,22 +105,28 @@ final class DeliveryController {
             }
             return
         case .include(let id, let included):
+            items = state.review.items
             guard let index = items.firstIndex(where: { $0.id == id }) else { return }
             items[index].included = included
         case .required(let id, let required):
+            items = state.review.items
             guard let index = items.firstIndex(where: { $0.id == id }) else { return }
             items[index].required = required
         case .replace(let id, let url):
+            items = state.review.items
             guard let index = items.firstIndex(where: { $0.id == id }) else { return }
             suggestedSources.remove(id)
             items[index].replace(with: url)
         case .move(let id, let offset):
+            items = state.review.items
             guard offset == -1 || offset == 1, let index = items.firstIndex(where: { $0.id == id }),
                   items.indices.contains(index + offset) else { return }
             items.swapAt(index, index + offset)
         case .remove(let id):
+            items = state.review.items
             items.removeAll { $0.id == id }
         case .resetFiles:
+            items = state.review.items
             suggestedSources.removeAll()
             for index in items.indices { items[index].replace(with: nil) }
             state.receipt = nil
@@ -129,16 +139,14 @@ final class DeliveryController {
             SplitDeliveryController.shared.synchronize([])
             return render()
         case .split:
-            guard !items.isEmpty else { return }
-            return SplitDeliveryController.shared.show(items)
-        case .check:
-            break
+            guard !state.review.rows.isEmpty else { return }
+            return SplitDeliveryController.shared.show(state.review.items)
+        case .check, .cancelExport:
+            items = state.review.items
         case .export(let folder):
             return export(to: folder)
         case .undo:
             return undo()
-        case .cancelExport:
-            break
         }
         check(items)
     }

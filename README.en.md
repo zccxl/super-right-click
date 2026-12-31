@@ -8,7 +8,7 @@
 
 Select files in Finder and press **⌥R**. Press `R` to preview a batch rename, `F` to process images or merge PDFs, or `Z` to undo the last supported operation. Common actions also appear in the Finder context menu.
 
-**[Download 3.4.1 for Mac](https://github.com/zccxl/super-right-click/releases/download/v3.4.1/SuperRightClick-3.4.1.dmg)** · [SHA-256 checksum](https://github.com/zccxl/super-right-click/releases/download/v3.4.1/SuperRightClick-3.4.1.dmg.sha256) · [All releases](https://github.com/zccxl/super-right-click/releases)
+**[Download 3.4.2 for Mac](https://github.com/zccxl/super-right-click/releases/download/v3.4.2/SuperRightClick-3.4.2.dmg)** · [SHA-256 checksum](https://github.com/zccxl/super-right-click/releases/download/v3.4.2/SuperRightClick-3.4.2.dmg.sha256) · [All releases](https://github.com/zccxl/super-right-click/releases)
 
 Requires **macOS 14 or later** on Apple Silicon or Intel. Built with Swift, AppKit and SwiftUI. File processing runs locally. Choose English or Simplified Chinese in Settings, or follow your system language by default.
 
@@ -18,14 +18,14 @@ Requires **macOS 14 or later** on Apple Silicon or Intel. Built with Swift, AppK
 
 [View a still image of the Quick Panel](docs/quick-panel-en.png)
 
-## Install 3.4.1
+## Install 3.4.2
 
 The DMG contains a locally signed app without Apple notarization. You can use the download without a developer account. Some Macs restrict locally signed apps and Finder extensions.
 
 1. Save the DMG and its matching checksum file to the same directory. Open Terminal in that directory, run the following command and check for `OK`.
 
    ```sh
-   shasum -a 256 -c SuperRightClick-3.4.1.dmg.sha256
+   shasum -a 256 -c SuperRightClick-3.4.2.dmg.sha256
    ```
 
 2. Open the DMG, drag SuperRightClick to Applications, eject the image and launch it from Applications. When upgrading, let file operations finish and quit the previous version first.
@@ -35,7 +35,7 @@ The DMG contains a locally signed app without Apple notarization. You can use th
 
 ### Check for updates
 
-In 3.1.1 and later, choose **Check for Updates…** from the menu bar or open **Settings → General → Software Updates**. Automatic checks are off by default. When enabled, the app checks GitHub for stable releases at most once every 24 hours. A dot on the menu bar icon signals an update. You can read the notes, defer the reminder, skip a version or choose **Download on GitHub** to install the update manually. If you’re on 3.1.0, follow the steps above to install 3.4.1 directly.
+In 3.1.1 and later, choose **Check for Updates…** from the menu bar or open **Settings → General → Software Updates**. Automatic checks are off by default. When enabled, the app checks GitHub for stable releases at most once every 24 hours. A dot on the menu bar icon signals an update. You can read the notes, defer the reminder, skip a version or choose **Download on GitHub** to install the update manually. If you’re on 3.1.0, follow the steps above to install 3.4.2 directly.
 
 ### Build from source
 
@@ -76,6 +76,13 @@ Copy a few files into an empty folder. Select the copies and press `⌥R`, then 
 | `Z` | Undo the last supported operation |
 
 **One undo record is kept in memory until the app quits.** File identity and change checks can prevent undo when a file has been replaced, edited or moved into a conflicting location. Permanent deletion is irreversible.
+
+### What’s new in 3.4.2
+
+- **Batch rename and transfers.** A single edit updates the preview immediately. Rapid edits are grouped together. SuperRightClick checks large selections in parallel and resolves name conflicts in selection order.
+- **PDFs and Delivery Checklist.** Long PDF lists load rows as you scroll. Photo-only PDF exports write one page at a time to reduce peak memory use. Reordering a split delivery reuses privacy checks for unchanged files. Run a manual check to scan them again.
+- **Finder and ZIP files.** Context menus send less configuration data. SuperRightClick reads the ZIP directory in chunks to reduce memory use before extraction.
+- **Winc.** Choose Winc as your default editor in **Settings → Open With** and press `E` in the Quick Panel to open your selection.
 
 ### What’s new in 3.4.1
 

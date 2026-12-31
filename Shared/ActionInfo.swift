@@ -65,11 +65,14 @@ struct ChannelRequest: Codable {
     var selectionID: String?
     var folder: String?
     var confirmedFolder: FolderProbe.Status.Identity?
+    /// 扩展上次完整收下的配置版本。目录身份、剪切和撤销仍每次同步。
+    var configRevision: UUID?
 }
 
 struct ChannelResponse: Codable {
     var op: ChannelRequest.Op
     var config: AppConfig?
+    var configRevision: UUID?
     /// 当前可撤销操作的简短标题（例如「移动 2 项到「归档·2026项目」」），无则为 nil
     var undoTitle: String?
     var undoID: String?

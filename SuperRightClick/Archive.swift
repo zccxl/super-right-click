@@ -160,25 +160,44 @@ struct ZipIndex {
             directoryEnd = tail.number(end - 12, 8)
         }
         guard length > 0 else { return }
-        guard length <= directoryEnd, let directory = read(directoryEnd - length, length) else { return nil }
+        guard length <= directoryEnd, length <= 256 << 20 else { return nil }
 
-        var position = 0
-        var unlabeled: [[UInt8]] = []
-        while position + 46 <= directory.count, directory.number(position, 4) == 0x0201_4B50 {
-            let flags = directory.number(position + 8, 2)
-            let nameLength = Int(directory.number(position + 28, 2))
-            let rest = Int(directory.number(position + 30, 2) + directory.number(position + 32, 2))
-            let nameEnd = position + 46 + nameLength
-            guard nameEnd <= directory.count else { break }
-            let name = Array(directory[(position + 46)..<nameEnd])
-            if flags & 0x0001 != 0 { isEncrypted = true }
-            if flags & 0x0800 == 0, name.contains(where: { $0 >= 0x80 }) { unlabeled.append(name) }
-            position = nameEnd + rest
-        }
+        // 只保留当前块。一个条目头和最长的文件名共 46 + 65535 字节，
+        // 跨块时从该条目起点重读一次，额外字段和注释直接跳过。
         let gb18030 = String.Encoding(rawValue: CFStringConvertEncodingToNSStringEncoding(
             CFStringEncoding(CFStringEncodings.GB_18030_2000.rawValue)))
-        usesGBK = unlabeled.contains { String(bytes: $0, encoding: .utf8) == nil }
-            && unlabeled.allSatisfy { String(bytes: $0, encoding: gb18030) != nil }
+        var hasInvalidUTF8 = false
+        var allGBK = true
+        var offset = directoryEnd - length
+        scan: while offset + 46 <= directoryEnd {
+            let count = min(128 << 10, directoryEnd - offset)
+            let block = autoreleasepool { read(offset, count) }
+            guard let block else { return nil }
+            var position = 0
+            while position + 46 <= block.count {
+                guard block.number(position, 4) == 0x0201_4B50 else { break scan }
+                let nameStart = position + 46
+                let nameEnd = nameStart + Int(block.number(position + 28, 2))
+                if nameEnd > block.count {
+                    if offset + count == directoryEnd { break scan }
+                    break
+                }
+                let flags = block.number(position + 8, 2)
+                if flags & 0x0001 != 0 { isEncrypted = true }
+                if allGBK, flags & 0x0800 == 0 {
+                    let name = block[nameStart..<nameEnd]
+                    if name.contains(where: { $0 >= 0x80 }) {
+                        autoreleasepool {
+                            if !hasInvalidUTF8 { hasInvalidUTF8 = String(bytes: name, encoding: .utf8) == nil }
+                            allGBK = String(bytes: name, encoding: gb18030) != nil
+                        }
+                    }
+                }
+                position = nameEnd + Int(block.number(position + 30, 2) + block.number(position + 32, 2))
+            }
+            offset += UInt64(position)
+        }
+        usesGBK = hasInvalidUTF8 && allGBK
     }
 }
 

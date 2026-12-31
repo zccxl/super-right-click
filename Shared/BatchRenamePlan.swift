@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 /// 批量改名规则（可同时启用，按「替换文字 → 加前后缀 → 编号」顺序依次生效）
@@ -66,7 +67,7 @@ struct BatchRenameItem: Identifiable, Equatable {
     let originalExt: String
     let newBase: String
     let newExt: String
-    let conflict: BatchRenameConflict?
+    fileprivate(set) var conflict: BatchRenameConflict?
 
     var originalName: String {
         originalExt.isEmpty ? originalBase : "\(originalBase).\(originalExt)"
@@ -81,7 +82,7 @@ struct BatchRenameItem: Identifiable, Equatable {
     }
 
     var changed: Bool {
-        originalName != newName
+        originalExt == newExt ? originalBase != newBase : originalName != newName
     }
 }
 
@@ -249,8 +250,15 @@ struct BatchRenamePlan: Equatable {
 
     /// 按「文件夹没有扩展名、文件只拆最后一个扩展名」的口径拆分文件名（不误切 第1.2节 接口说明.md）
     static func splitFileName(for url: URL) -> (base: String, ext: String, isDirectory: Bool) {
-        let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .isPackageKey])
-        let isFolder = values?.isDirectory == true && values?.isPackage != true
+        // 普通文件无需查询包类型。目录、链接及无法确认的项目仍由系统判断。
+        var info = stat()
+        let isFolder: Bool
+        if url.isFileURL, lstat(url.path, &info) == 0, info.st_mode & S_IFMT == S_IFREG {
+            isFolder = false
+        } else {
+            let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .isPackageKey])
+            isFolder = values?.isDirectory == true && values?.isPackage != true
+        }
         let name = url.lastPathComponent
         let ext = isFolder ? "" : url.pathExtension
         if ext.isEmpty {
@@ -268,21 +276,29 @@ struct BatchRenamePlan: Equatable {
         }
 
         fileprivate var entries: [Entry] = []
-        fileprivate var caseSensitivity: [String: Bool] = [:]
+        fileprivate var volumes: [String: VolumeTraits] = [:]
         fileprivate var selectedNames: [String: Set<String>] = [:]
         fileprivate var hasOverlap = false
 
         init(urls: [URL]) {
             var seen = Set<String>()
             entries.reserveCapacity(urls.count)
-            for url in urls where seen.insert(url.standardizedFileURL.path).inserted {
-                let folder = url.deletingLastPathComponent()
-                let parent = folder.path
-                let sensitive = caseSensitivity[parent] ?? isCaseSensitiveVolume(folder)
-                caseSensitivity[parent] = sensitive
-                let key = normalizedKey(url.lastPathComponent, caseSensitive: sensitive)
-                selectedNames[parent, default: []].insert(key)
-                entries.append(Entry(url: url, parent: parent, split: splitFileName(for: url)))
+            var cache = VolumeTraits.Cache()
+            let batchSize = 4096
+            for start in stride(from: 0, to: urls.count, by: batchSize) {
+                let batch = OrderedParallel.map(min(batchSize, urls.count - start)) { offset in
+                    let url = urls[start + offset]
+                    let entry = Entry(url: url, parent: url.deletingLastPathComponent().path, split: splitFileName(for: url))
+                    return (url.standardizedFileURL.path, entry)
+                }
+                for (path, entry) in batch where seen.insert(path).inserted {
+                    let parent = entry.parent
+                    let traits = volumes[parent] ?? cache.traits(of: parent)
+                    volumes[parent] = traits
+                    let key = normalizedKey(entry.url.lastPathComponent, caseSensitive: traits.caseSensitive)
+                    selectedNames[parent, default: []].insert(key)
+                    entries.append(entry)
+                }
             }
             if selectedNames.count > 1 {
                 hasOverlap = BatchRenamePlan.hasOverlappingSelection(urls)
@@ -335,16 +351,8 @@ struct BatchRenamePlan: Equatable {
         let step = max(1, rules.step)
         let digits = min(max(1, rules.digits), 6)
 
-        struct Draft {
-            let newBase: String
-            let newExt: String
-            var conflict: BatchRenameConflict?
-
-            var name: String { newExt.isEmpty ? newBase : "\(newBase).\(newExt)" }
-        }
-
-        var drafts: [Draft] = []
-        drafts.reserveCapacity(sources.entries.count)
+        var items: [BatchRenameItem] = []
+        items.reserveCapacity(sources.entries.count)
         var targets: [String: [String: Int]] = [:]
         for (idx, entry) in sources.entries.enumerated() {
             if Task.isCancelled { return BatchRenamePlan(items: []) }
@@ -362,11 +370,14 @@ struct BatchRenamePlan: Equatable {
             }
             if rules.numberEnabled {
                 // 重试仅处理失败项，仍沿用首轮选区的零基序号。
-                let index = originalIndices[entry.url.path] ?? idx
+                let index = originalIndices.isEmpty ? idx : originalIndices[entry.url.path] ?? idx
                 let (offset, productOverflow) = index.multipliedReportingOverflow(by: step)
                 let (value, sumOverflow) = rules.startNumber.addingReportingOverflow(offset)
                 guard index >= 0, !productOverflow, !sumOverflow else { return BatchRenamePlan(items: []) }
-                let numStr = String(format: "%0*lld", digits, Int64(value))
+                let magnitude = String(value.magnitude)
+                let sign = value < 0 ? "-" : ""
+                let padding = max(0, digits - sign.count - magnitude.count)
+                let numStr = sign + String(repeating: "0", count: padding) + magnitude
                 switch rules.numberPosition {
                 case .suffix:
                     working = working.isEmpty ? numStr : working + rules.separator + numStr
@@ -395,27 +406,29 @@ struct BatchRenamePlan: Equatable {
                 }
             }
 
-            var draft = Draft(newBase: finalBase, newExt: finalExt)
-            let fullNew = draft.name
+            var item = BatchRenameItem(id: entry.url, sourceURL: entry.url, isDirectory: split.isDirectory,
+                                       originalBase: split.base, originalExt: split.ext,
+                                       newBase: finalBase, newExt: finalExt, conflict: nil)
+            let fullNew = item.newName
             if sources.hasOverlap {
-                draft.conflict = .overlappingSelection
+                item.conflict = .overlappingSelection
             } else if fullNew.rangeOfCharacter(from: invalidSet) != nil {
-                draft.conflict = .invalidCharacters(fullNew)
+                item.conflict = .invalidCharacters(fullNew)
             } else if fullNew.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || fullNew == "." || fullNew == ".." {
-                draft.conflict = .emptyName
+                item.conflict = .emptyName
             } else {
-                let sensitive = sources.caseSensitivity[entry.parent] ?? false
+                let sensitive = sources.volumes[entry.parent]?.caseSensitive ?? false
                 let key = normalizedKey(fullNew, caseSensitive: sensitive)
                 if let previous = targets[entry.parent]?[key] {
-                    draft.conflict = .duplicateTarget(fullNew)
-                    if drafts[previous].conflict == nil {
-                        drafts[previous].conflict = .duplicateTarget(fullNew)
+                    item.conflict = .duplicateTarget(fullNew)
+                    if items[previous].conflict == nil {
+                        items[previous].conflict = .duplicateTarget(fullNew)
                     }
                 } else {
                     targets[entry.parent, default: [:]][key] = idx
                 }
             }
-            drafts.append(draft)
+            items.append(item)
         }
 
         if checkExistingOnDisk {
@@ -423,24 +436,51 @@ struct BatchRenamePlan: Equatable {
             for (parent, indices) in targets {
                 if Task.isCancelled { return BatchRenamePlan(items: []) }
                 let selected = sources.selectedNames[parent] ?? []
-                guard indices.keys.contains(where: { !selected.contains($0) }) else { continue }
-                let sensitive = sources.caseSensitivity[parent] ?? false
-                let names = (try? FileManager.default.contentsOfDirectory(atPath: parent)) ?? []
-                for name in names {
+                guard let traits = sources.volumes[parent] else { continue }
+                let outside = indices.compactMap { selected.contains($0.key) ? nil : $0.value }
+                guard !outside.isEmpty else { continue }
+                // 在本机大目录中只改少数文件时，逐个查空位。查询失败或遇到占用时核对完整目录。
+                if traits.canProbeNames, allVacant(outside, items: items, parent: parent) {
+                    continue
+                }
+                // 流式核对冲突，不把整份目录常驻在预览中。
+                guard let directory = opendir(parent) else { continue }
+                defer { closedir(directory) }
+                // readdir 返回变长记录，只读这条记录中有效的名字字节。
+                guard let offset = MemoryLayout<dirent>.offset(of: \.d_name) else { continue }
+                while let entry = readdir(directory) {
                     if Task.isCancelled { return BatchRenamePlan(items: []) }
-                    let key = normalizedKey(name, caseSensitive: sensitive)
+                    let start = UnsafeRawPointer(entry).advanced(by: offset)
+                    let bytes = UnsafeRawBufferPointer(start: start, count: Int(entry.pointee.d_namlen))
+                    let name = String(decoding: bytes, as: UTF8.self)
+                    // 与 FileManager 的目录列表一致，忽略附属文件。
+                    if name == "." || name == ".." || name.hasPrefix("._") { continue }
+                    let key = normalizedKey(name, caseSensitive: traits.caseSensitive)
                     if let index = indices[key], !selected.contains(key) {
-                        drafts[index].conflict = .occupiedByUnselected(drafts[index].name)
+                        items[index].conflict = .occupiedByUnselected(items[index].newName)
                     }
                 }
             }
         }
 
-        return BatchRenamePlan(items: zip(sources.entries, drafts).map { entry, draft in
-            BatchRenameItem(id: entry.url, sourceURL: entry.url, isDirectory: entry.split.isDirectory,
-                            originalBase: entry.split.base, originalExt: entry.split.ext,
-                            newBase: draft.newBase, newExt: draft.newExt, conflict: draft.conflict)
-        })
+        return BatchRenamePlan(items: items)
+    }
+
+    private static func allVacant(_ indices: [Int], items: [BatchRenameItem], parent: String) -> Bool {
+        var info = stat()
+        // 目录大小仅用于估算列举与逐项查询的成本，不用于判定名字是否占用。
+        guard lstat(parent, &info) == 0, indices.count <= 8 + info.st_size / 192 else { return false }
+        let prefix = parent == "/" ? parent : parent + "/"
+        for index in indices {
+            let name = items[index].newName
+            guard !Task.isCancelled, isSimpleName(name),
+                  lstat(prefix + name, &info) != 0, errno == ENOENT else { return false }
+        }
+        return true
+    }
+
+    private static func isSimpleName(_ name: String) -> Bool {
+        name.unicodeScalars.allSatisfy { $0.isASCII || (0x4E00...0x9FFF).contains($0.value) }
     }
 
     static func normalizedKey(_ name: String, in folder: URL) -> String {
@@ -448,6 +488,7 @@ struct BatchRenamePlan: Equatable {
     }
 
     static func normalizedKey(_ name: String, caseSensitive: Bool) -> String {
+        if isSimpleName(name) { return caseSensitive ? name : name.lowercased() }
         let canon = name.precomposedStringWithCanonicalMapping
         return caseSensitive ? canon : canon.lowercased().precomposedStringWithCanonicalMapping
     }
@@ -456,5 +497,64 @@ struct BatchRenamePlan: Equatable {
     static func isCaseSensitiveVolume(_ folder: URL) -> Bool {
         (try? folder.resourceValues(forKeys: [.volumeSupportsCaseSensitiveNamesKey]))?
             .volumeSupportsCaseSensitiveNames ?? false
+    }
+}
+
+/// 同一个卷只读一次属性，大量分散目录不重复查询。
+fileprivate struct VolumeTraits {
+    let caseSensitive: Bool
+    /// 本机 APFS / HFS+ 上，普通名字查不到就一定没有等价的目录项
+    let canProbeNames: Bool
+
+    static func caseSensitivity(of folder: URL) -> Bool? {
+        (try? folder.resourceValues(forKeys: [.volumeSupportsCaseSensitiveNamesKey]))?.volumeSupportsCaseSensitiveNames
+    }
+
+    struct Cache {
+        private var known: [dev_t: VolumeTraits] = [:]
+
+        mutating func traits(of path: String) -> VolumeTraits {
+            var info = stat()
+            let isDirectory = lstat(path, &info) == 0 && info.st_mode & S_IFMT == S_IFDIR
+            if isDirectory, let traits = known[info.st_dev] { return traits }
+            let folder = URL(fileURLWithPath: path, isDirectory: true)
+            guard isDirectory else {
+                return VolumeTraits(caseSensitive: VolumeTraits.caseSensitivity(of: folder) ?? false, canProbeNames: false)
+            }
+            let sensitivity = VolumeTraits.caseSensitivity(of: folder)
+            let traits = VolumeTraits(caseSensitive: sensitivity ?? false,
+                                      canProbeNames: sensitivity != nil && Self.isLocalMacVolume(path))
+            known[info.st_dev] = traits
+            return traits
+        }
+
+        private static func isLocalMacVolume(_ path: String) -> Bool {
+            var info = statfs()
+            guard statfs(path, &info) == 0, info.f_flags & UInt32(MNT_LOCAL) != 0 else { return false }
+            let type = withUnsafeBytes(of: info.f_fstypename) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
+            return type == "apfs" || type == "hfs"
+        }
+    }
+}
+
+/// 只读核对分块并行，结果仍按原顺序返回，小选区直接顺序执行。
+/// 先处理第一项，之后每个任务独占一个连续区间，全部完成后再读取结果。
+enum OrderedParallel {
+    static func map<T>(_ count: Int, _ transform: (Int) -> T) -> [T] {
+        guard count >= 128 else { return (0..<count).map(transform) }
+        let size = 64
+        return [T](unsafeUninitializedCapacity: count) { buffer, initialized in
+            guard let results = buffer.baseAddress else { return }
+            results.initialize(to: transform(0))
+            DispatchQueue.concurrentPerform(iterations: (count - 1 + size - 1) / size) { part in
+                autoreleasepool {
+                    let start = 1 + part * size
+                    for index in start..<min(start + size, count) {
+                        (results + index).initialize(to: transform(index))
+                    }
+                }
+            }
+            initialized = count
+        }
     }
 }

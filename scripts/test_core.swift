@@ -69,6 +69,8 @@ enum TestCore {
 
         var config = ConfigStore.makeDefault()
         config.templates[0].baseName = "我的笔记 %@"
+        config.templates[0].initialContent = "只留在主程序的模板正文"
+        config.templates[0].customPath = "/test/original"
         config.folders = [FolderItem(id: "folder.Downloads", name: "下载", path: "/test/Downloads"),
                           FolderItem(id: "custom", name: "下载", path: "/test/下载")]
         for language in [AppLanguage.english, .simplifiedChinese, .english, .system] {
@@ -87,9 +89,14 @@ enum TestCore {
             L10n.apply(chinese ? .english : .simplifiedChinese)
             let outgoing = loaded.finderConfig
             try checkEqual(outgoing.language, chinese ? .simplifiedChinese : .english)
-            let response = try JSONEncoder().encode(ChannelResponse(op: .sync, config: outgoing))
+            try check(outgoing.templates[0].initialContent == nil && outgoing.templates[0].customPath == nil,
+                      "访达菜单不需要正文或模板路径")
+            try checkEqual(loaded.templates[0].initialContent, "只留在主程序的模板正文")
+            let revision = UUID()
+            let response = try JSONEncoder().encode(ChannelResponse(op: .sync, config: outgoing, configRevision: revision))
             let received = try decoder.decode(ChannelResponse.self, from: response)
             try checkEqual(received.config, outgoing)
+            try checkEqual(received.configRevision, revision)
             try checkEqual(L10n.isChinese, !chinese)
             L10n.apply(received.config?.language ?? .system)
             try checkEqual(MenuCatalog.name(of: "delivery"), chinese ? "交付清单" : "Delivery Checklist")
@@ -186,6 +193,7 @@ enum TestCore {
         run("MediaOps PDF 检查/合并/异常", testMediaPDFs)
         run("新建指定文件名", testCreateFileNamed)
         run("删除、剪切、改名拒绝同名替换件", testSelectionIdentity)
+        run("ZIP 目录跨块读取、密码和中文编码", testZipDirectory)
         run("目录复制与解压的深层修改保护", testDirectoryUndo)
         run("旧撤销入口与访达真实落点", testUndoTokenAndFinderResult)
         run("批量转图的撤销快照与低质量压缩", testImageRegression)
@@ -1247,6 +1255,36 @@ enum TestCore {
         } catch let problem as Problem {
             try checkContains(problem.reason, "太长")
         }
+    }
+
+    static func testZipDirectory() throws {
+        // 只构造索引，不解压。让第三个条目的文件名横跨 128 KiB 分界。
+        let url = try makeDir("zip-directory").appendingPathComponent("index.zip")
+        func entry(_ name: [UInt8], flags: UInt8, comment: Int = 0) -> Data {
+            var header = Data(count: 46)
+            header.replaceSubrange(0..<4, with: [0x50, 0x4B, 1, 2])
+            header[8] = flags
+            header[28] = UInt8(name.count)
+            header[32] = UInt8(comment & 255)
+            header[33] = UInt8(comment >> 8)
+            return header + Data(name) + Data(count: comment)
+        }
+        var directory = entry([65], flags: 0, comment: 65535)
+        let padding = (128 << 10) - directory.count - entry([66], flags: 0).count - 46 - 1
+        directory += entry([66], flags: 0, comment: padding)
+        directory += entry([0xD6, 0xD0], flags: 1) // GBK 的「中」
+        func readIndex() throws -> ZipIndex {
+            var end = Data(count: 22)
+            end.replaceSubrange(0..<4, with: [0x50, 0x4B, 5, 6])
+            for byte in 0..<4 { end[12 + byte] = UInt8(truncatingIfNeeded: directory.count >> (8 * byte)) }
+            try (directory + end).write(to: url)
+            return try unwrap(ZipIndex(url), "ZIP 目录")
+        }
+        let index = try readIndex()
+        try check(index.isEncrypted && index.usesGBK, "跨块的条目丢失了密码标记或中文编码")
+        directory += entry([0xFF], flags: 0)
+        let mixed = try readIndex()
+        try check(mixed.isEncrypted && !mixed.usesGBK, "有无法按 GBK 读取的名称时不能判为 GBK")
     }
 
     static func testDirectoryUndo() throws {

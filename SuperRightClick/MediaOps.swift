@@ -320,7 +320,7 @@ enum MediaOps {
         return result
     }
 
-    private static func hasAlpha(_ image: CGImage) -> Bool {
+    static func hasAlpha(_ image: CGImage) -> Bool {
         switch image.alphaInfo {
         case .none, .noneSkipFirst, .noneSkipLast: return false
         default: return true
@@ -717,7 +717,7 @@ enum MediaOps {
         let published: FileOps.Output
         do {
             published = try FileOps.staged(in: folder) { temporary in
-                guard output.write(to: temporary) else {
+                guard autoreleasepool(invoking: { output.write(to: temporary) }) else {
                     throw Problem(reason: L10n.text("没能写入合并后的 PDF"))
                 }
                 return try FileOps.publish(temporary, base: base, ext: "pdf", in: folder)

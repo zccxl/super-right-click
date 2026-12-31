@@ -50,9 +50,13 @@ extension TestCore {
         try check(flagged.needsAcknowledgment && !flagged.canExport, "对外原件提醒必须确认")
         var mixed = draft
         mixed.assign(design.id, to: .team, enabled: true)
-        let differing = SplitReview.inspect(mixed, previous: [:])
+        let differing = SplitReview.inspect(mixed, previous: [:], reusing: flagged.privacyCheck)
         try check(differing.parts[.external]?.privacy[design.id] != nil && differing.parts[.team]?.privacy[design.id] == nil,
                   "同一份材料在对外版做附件、内部版合并，分别显示提醒")
+        mixed.assign(other.id, to: .external, enabled: true)
+        let blocked = SplitReview.inspect(mixed, previous: [:], reusing: differing.privacyCheck)
+        try check(blocked.parts[.external]?.issues.contains { $0.contains("仅限内部") } == true,
+                  "复用扫描结果时仍核对内部材料的硬链接")
         draft.acknowledged = true
         let approved = SplitReview.inspect(draft, previous: [:])
         try check(approved.canExport, "确认后可以附送")

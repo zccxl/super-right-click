@@ -137,7 +137,7 @@ AS
   rmdir "$CHECK"
   (( LAYOUT_OK )) && break
 done
-hdiutil convert "$TMP_DMG" -format UDZO -o "$WORK/final.dmg" >/dev/null
+hdiutil convert "$TMP_DMG" -format ULMO -o "$WORK/final.dmg" >/dev/null
 hdiutil verify "$WORK/final.dmg" >/dev/null
 mv -f "$WORK/final.dmg" "$DMG"
 shasum -a 256 "$DMG" | sed 's|  dist/|  |' > "$WORK/checksum"

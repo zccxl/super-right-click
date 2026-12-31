@@ -3983,7 +3983,7 @@ private final class PDFListView: NSView {
     var onMove: ((Int, Int) -> Void)?
     var onRemove: ((Int) -> Void)?
     private var items: [PDFItemInfo]
-    private var rows: [URL: PDFOrderRowView] = [:]
+    private var rows: [Int: PDFOrderRowView] = [:]
     private var focused: Int
     private let dark: Bool
     private let icon = NSWorkspace.shared.icon(for: .pdf)
@@ -4025,28 +4025,33 @@ private final class PDFListView: NSView {
 
     func refresh(_ items: [PDFItemInfo]) {
         self.items = items
-        for info in items { rows[info.url]?.show(info) }
+        for (index, row) in rows { row.refresh(items[index]) }
     }
 
     func focus(_ index: Int) {
-        let old = focused
+        rows[focused]?.setFocused(false)
         focused = index
-        place([old, index])
+        rows[index]?.setFocused(true)
         showFocused()
     }
 
     func move(from: Int, to: Int) {
         items.insert(items.remove(at: from), at: to)
         focused = to
-        place(min(from, to)...max(from, to))
+        remapRows { index in
+            if index == from { return to }
+            if (min(from, to)...max(from, to)).contains(index) { return index + (from < to ? -1 : 1) }
+            return index
+        }
         showFocused()
     }
 
     func remove(at index: Int, focus: Int) {
-        rows.removeValue(forKey: items.remove(at: index).url)?.removeFromSuperview()
+        items.remove(at: index)
+        rows.removeValue(forKey: index)?.removeFromSuperview()
         focused = focus
+        remapRows { $0 > index ? $0 - 1 : $0 }
         fitHeight()
-        place(items.indices)
         showFocused()
     }
 
@@ -4067,11 +4072,18 @@ private final class PDFListView: NSView {
         setFrameSize(NSSize(width: frame.width, height: CGFloat(items.count) * Self.step - Self.gap + Self.inset * 2))
     }
 
-    private func place(_ indices: some Sequence<Int>) {
-        for index in indices where items.indices.contains(index) {
-            guard let row = rows[items[index].url] else { continue }
-            row.frame = rowFrame(index)
-            row.place(at: index, of: items.count, focused: index == focused)
+    private func place(_ row: PDFOrderRowView, at index: Int) {
+        rows[index] = row
+        row.frame = rowFrame(index)
+        row.place(at: index, of: items.count, focused: index == focused)
+    }
+
+    // 只移动已建的行，保留原来的控件和拖动对象。
+    private func remapRows(_ newIndex: (Int) -> Int) {
+        let previous = rows
+        rows = [:]
+        for (index, row) in previous {
+            place(row, at: newIndex(index))
         }
     }
 
@@ -4082,14 +4094,27 @@ private final class PDFListView: NSView {
         let first = max(0, Int(visible.minY / Self.step) - 2)
         let last = min(items.count - 1, Int(visible.maxY / Self.step) + 2)
         guard first <= last else { return }
-        for index in first...last where rows[items[index].url] == nil {
-            let row = PDFOrderRowView(info: items[index], icon: icon, dark: dark)
-            row.onSelect = { [weak self] in self?.onSelect?($0) }
-            row.onMove = { [weak self] in self?.onMove?($0, $1) }
-            row.onRemove = { [weak self] in self?.onRemove?($0) }
-            rows[items[index].url] = row
-            addSubview(row)
-            place([index])
+        let range = first...last
+        // 滚出缓冲区的控件直接交给新行，避免长清单越滚占用越多。
+        var spare = rows.compactMap { index, row in
+            !range.contains(index) && row.canReuse ? index : nil
+        }
+        for index in range where rows[index] == nil {
+            let row: PDFOrderRowView
+            if let old = spare.popLast(), let reused = rows.removeValue(forKey: old) {
+                row = reused
+            } else {
+                row = PDFOrderRowView(icon: icon, dark: dark)
+                row.onSelect = { [weak self] in self?.onSelect?($0) }
+                row.onMove = { [weak self] in self?.onMove?($0, $1) }
+                row.onRemove = { [weak self] in self?.onRemove?($0) }
+                addSubview(row)
+            }
+            row.show(items[index])
+            place(row, at: index)
+        }
+        for index in spare {
+            rows.removeValue(forKey: index)?.removeFromSuperview()
         }
     }
 }
@@ -4099,21 +4124,36 @@ private final class PDFOrderRowView: NSView {
     var onMove: ((Int, Int) -> Void)?
     var onRemove: ((Int) -> Void)?
     private let dark: Bool
-    private let name: String
+    private let title = NSTextField(labelWithString: "")
+    private let sizeFormatter = ByteCountFormatter()
     private var index = 0
     private var total = 0
     private var dragStartY: CGFloat?
+    private var trackingButton = false
+    var canReuse: Bool {
+        dragStartY == nil && !trackingButton && (window?.firstResponder as? NSView)?.isDescendant(of: self) != true
+    }
+
+    // 按住按钮时即使滚动清单，也不能把松开时的动作转给另一份文件。
+    private final class RowButton: NSButton {
+        override func mouseDown(with event: NSEvent) {
+            let row = target as? PDFOrderRowView
+            row?.trackingButton = true
+            defer { row?.trackingButton = false }
+            super.mouseDown(with: event)
+        }
+    }
+
     private let number = NSTextField(labelWithString: "")
     private let meta = NSTextField(labelWithString: "")
     private let upButton: NSButton
     private let downButton: NSButton
 
-    init(info: PDFItemInfo, icon: NSImage, dark: Bool) {
+    init(icon: NSImage, dark: Bool) {
         self.dark = dark
-        name = info.url.lastPathComponent
         func button(_ symbol: String, _ label: String) -> NSButton {
-            let button = NSButton(image: NSImage(systemSymbolName: symbol, accessibilityDescription: label) ?? NSImage(),
-                                  target: nil, action: nil)
+            let button = RowButton(image: NSImage(systemSymbolName: symbol, accessibilityDescription: label) ?? NSImage(),
+                                   target: nil, action: nil)
             button.isBordered = false
             button.contentTintColor = PrismStyle.ink(dark: dark)
             return button
@@ -4143,7 +4183,6 @@ private final class PDFOrderRowView: NSView {
         iconView.widthAnchor.constraint(equalToConstant: 26).isActive = true
         iconView.heightAnchor.constraint(equalToConstant: 32).isActive = true
 
-        let title = NSTextField(labelWithString: name)
         title.font = .systemFont(ofSize: 13, weight: .semibold)
         title.textColor = PrismStyle.ink(dark: dark)
         title.lineBreakMode = .byTruncatingMiddle
@@ -4174,14 +4213,19 @@ private final class PDFOrderRowView: NSView {
 
         setAccessibilityElement(true)
         setAccessibilityRole(.row)
-        show(info)
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
+    func refresh(_ info: PDFItemInfo) {
+        show(info)
+        updateAccessibility()
+    }
+
     func show(_ info: PDFItemInfo) {
-        let size = ByteCountFormatter.string(fromByteCount: info.fileSize, countStyle: .file)
+        title.stringValue = info.url.lastPathComponent
+        let size = info.isChecking ? "" : sizeFormatter.string(fromByteCount: info.fileSize)
         if info.isChecking {
             meta.stringValue = L10n.text("正在检查…")
         } else if info.isLocked {
@@ -4193,7 +4237,6 @@ private final class PDFOrderRowView: NSView {
         }
         let isUsable = info.isChecking || (!info.isLocked && info.pageCount > 0)
         meta.textColor = isUsable ? PrismStyle.muted(dark: dark) : PrismStyle.warn(dark: dark)
-        updateAccessibility()
     }
 
     func place(at index: Int, of total: Int, focused: Bool) {
@@ -4202,10 +4245,14 @@ private final class PDFOrderRowView: NSView {
         number.stringValue = "\(index + 1)"
         setEnabled(upButton, index > 0)
         setEnabled(downButton, index < total - 1)
+        setFocused(focused)
+        updateAccessibility()
+    }
+
+    func setFocused(_ focused: Bool) {
         layer?.backgroundColor = focused ? PrismStyle.mark(dark: dark).cgColor : NSColor.clear.cgColor
         layer?.borderWidth = focused ? 1 : 0
         setAccessibilitySelected(focused)
-        updateAccessibility()
     }
 
     private func setEnabled(_ button: NSButton, _ enabled: Bool) {
@@ -4215,7 +4262,7 @@ private final class PDFOrderRowView: NSView {
     }
 
     private func updateAccessibility() {
-        setAccessibilityLabel(L10n.text("第 %@ 份，%@，%@", index + 1, name, meta.stringValue))
+        setAccessibilityLabel(L10n.text("第 %@ 份，%@，%@", index + 1, title.stringValue, meta.stringValue))
     }
 
     @objc private func movePDFUp() { onMove?(index, index - 1) }

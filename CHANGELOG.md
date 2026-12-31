@@ -1,5 +1,17 @@
 # 更新记录 · Changelog
 
+## 3.4.2 · 2026-12-31
+
+- **批量改名**在单次编辑后立即更新预览，连续输入时自动合并请求。移动或复制大量文件时，超右会并行核对文件，再按选取顺序处理重名。
+- **PDF 合并列表**按需加载可见行。纯照片导出 PDF 时逐页写入，降低峰值内存。分件调序时会复用同一文件版本的隐私检查结果，手动检查会重新读取材料。
+- **访达右键菜单**减少了重复的配置传输。解压前分块读取 ZIP 目录，降低大压缩包预检的内存占用。
+- 在「设置 → 打开方式」中将 **Winc** 设为主力编辑器，即可在快捷面板按 `E` 打开选中项。
+
+- **Batch rename and transfers.** A single edit updates the preview immediately. Rapid edits are grouped together. SuperRightClick checks large selections in parallel and resolves name conflicts in selection order.
+- **PDFs and Delivery Checklist.** Long PDF lists load rows as you scroll. Photo-only PDF exports write one page at a time to reduce peak memory use. Reordering a split delivery reuses privacy checks for unchanged files. Run a manual check to scan them again.
+- **Finder and ZIP files.** Context menus send less configuration data. SuperRightClick reads the ZIP directory in chunks to reduce memory use before extraction.
+- **Winc.** Choose Winc as your default editor in **Settings → Open With** and press `E` in the Quick Panel to open your selection.
+
 ## 3.4.1 · 2026-12-28
 
 在「设置 → 通用」中可以调整两项偏好。

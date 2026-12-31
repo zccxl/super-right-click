@@ -6,6 +6,7 @@ final class ExtensionState {
     static let shared = ExtensionState()
 
     private(set) var config: AppConfig
+    private var configRevision: UUID?
     private(set) var cut: CutSummary?
     private(set) var canDeleteForever = false
     private var selectionID: String?
@@ -42,7 +43,8 @@ final class ExtensionState {
             }
         }
         let sync = ChannelRequest(op: .sync, paths: large ? nil : selection.map(\.path),
-                                  selectionID: large ? nil : id, folder: folder?.path)
+                                  selectionID: large ? nil : id, folder: folder?.path,
+                                  configRevision: configRevision)
         cut = nil
         undoID = nil
         undoTitle = nil
@@ -53,7 +55,9 @@ final class ExtensionState {
         cut = response.cutSummary
         folderStatus = response.folderStatus ?? [:]
         canDeleteForever = response.canDeleteForever ?? (large && !selection.contains(where: \.hasDirectoryPath))
-        guard let latest = response.config, latest != config else { return }
+        guard let latest = response.config else { return }
+        configRevision = response.configRevision
+        guard latest != config else { return }
         L10n.apply(latest.language)
         config = latest
         UserDefaults.standard.set(try? JSONEncoder().encode(latest), forKey: Self.lastConfigKey)

@@ -6,6 +6,8 @@ extension TestCore {
         try testTransferChanges()
         try testTransferFolders()
         try testTransferNameKeys()
+        try testLargeRename()
+        try testLargeTransfer()
     }
 
     private static func testPlannedNames() throws {
@@ -176,5 +178,79 @@ extension TestCore {
         let many = TransferPlan.build(Array(repeating: files[0], count: 512), to: target, mode: .copy)
         try checkEqual(many.rows.last?.destination?.lastPathComponent, "café 512.txt")
         try checkEqual(Set(many.rows.compactMap { $0.destination?.path }).count, 512)
+    }
+
+    /// 大选区会改为列目录、直接查名字和并行核对，结果须与逐项处理相同。
+    private static func testLargeRename() throws {
+        let source = try makeDir("large-rename")
+        let urls = try (0..<600).map { index -> URL in
+            let url = source.appendingPathComponent(index % 3 == 0 ? "图片 \(index).jpg" : "IMG_\(index).HEIC")
+            try write(url, "\(index)")
+            return url
+        }
+        let folder = source.appendingPathComponent("release.1", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        var rules = BatchRenameRules()
+        rules.prefix = "交付_"
+        rules.numberEnabled = true
+        rules.digits = 4
+        let plan = BatchRenamePlan.build(urls: urls + [folder, urls[0]], rules: rules)
+        try checkEqual(plan.items.map(\.sourceURL), urls + [folder], "保持顺序并去掉重复选取")
+        try check(plan.canExecute && plan.changedCount == 601, "大选区可以执行")
+        try checkEqual(plan.items[3].newName, "交付_图片 3_0004.jpg")
+        try checkEqual(plan.items[600].newName, "交付_release.1_0601", "文件夹没有扩展名")
+
+        // 少量改名只查目标名，查到占用后仍按完整目录核对。
+        var replace = BatchRenameRules()
+        replace.affixEnabled = false
+        replace.replaceEnabled = true
+        replace.findText = "IMG_1"
+        for (text, isOccupied) in [("IMG_2", true), ("新图", false), ("._IMG_1", false),
+                                   ("img_2", !BatchRenamePlan.isCaseSensitiveVolume(source))] {
+            replace.replaceText = text
+            let item = try unwrap(BatchRenamePlan.build(urls: [urls[1]], rules: replace).items.first, "单项预览")
+            try checkEqual(item.newName, text + ".HEIC")
+            try checkEqual(item.conflict, isOccupied ? .occupiedByUnselected(item.newName) : nil, text)
+        }
+        replace.findText = "图片"
+        replace.replaceText = "é/"
+        try checkEqual(BatchRenamePlan.build(urls: urls, rules: replace).conflicts.count, 200, "逐项拦截无效名字")
+        try check(!BatchRenamePlan.hasOverlappingSelection(urls + [folder]), "同一目录")
+        try check(BatchRenamePlan.hasOverlappingSelection(urls + [folder, folder.appendingPathComponent("a")]), "大选区重叠")
+    }
+
+    private static func testLargeTransfer() throws {
+        let fm = FileManager.default
+        let source = try makeDir("large-transfer")
+        let target = try makeDir("large-target")
+        for index in 1...80 {
+            try write(target.appendingPathComponent(FileOps.numberedName("report", "txt", index: index)), "existing")
+        }
+        var files = try (0..<300).map { index -> FileSelection in
+            let folder = source.appendingPathComponent("\(index)", isDirectory: true)
+            try fm.createDirectory(at: folder, withIntermediateDirectories: false)
+            let url = folder.appendingPathComponent("report.txt")
+            try write(url, "\(index)")
+            return try unwrap(FileSelection(url), "同名原件")
+        }
+        try write(files[100].sourceURL, "edited later")
+        try fm.removeItem(at: files[200].sourceURL)
+        for mode in [FileOps.Mode.copy, .move] {
+            let plan = TransferPlan.build(files, to: target, mode: mode)
+            try checkEqual(plan.rows.map(\.file), files, "保持选取顺序")
+            try checkEqual(plan.rows.indices.filter { !plan.rows[$0].canExecute }, [100, 200], "只拦截已变化的项目")
+            try check(plan.rows[200].issue?.isGone == true && plan.rows[100].destination == nil, "失效原因")
+            try checkEqual(plan.rows.compactMap { $0.destination?.lastPathComponent },
+                           (81...378).map { "report \($0).txt" }, "跳过已占用的编号")
+        }
+        let folders = try (0..<300).map { index in
+            try unwrap(FileSelection(source.appendingPathComponent("\(index)", isDirectory: true)), "目录")
+        }
+        let nested = source.appendingPathComponent("7/inside", isDirectory: true)
+        try fm.createDirectory(at: nested, withIntermediateDirectories: false)
+        files = try folders.map { try unwrap(FileSelection($0.sourceURL), "目录") }
+        let into = TransferPlan.build(files, to: nested, mode: .move)
+        try checkEqual(into.rows.indices.filter { !into.rows[$0].canExecute }, [7], "目录不能放进自身")
+        try check(TransferPlan.build(files, to: source, mode: .move).rows.allSatisfy(\.alreadyThere), "原处移动")
     }
 }

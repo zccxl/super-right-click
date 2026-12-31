@@ -1,5 +1,6 @@
 // 生成「超右 3.0 · 棱光」App 图标（256 单位矢量母版，AppKit + CoreGraphics 离屏绘制）：
 //   swift scripts/make_appicon.swift && iconutil -c icns build/appicon/AppIcon.iconset -o Resources/AppIcon.icns
+// 仓库图标的 PNG 数据经过无损重压缩。iconutil 重新生成时会恢复默认压缩率。
 import AppKit
 
 let masterSize: CGFloat = 256

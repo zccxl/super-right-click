@@ -8,6 +8,23 @@ final class DeliveryWindow: NSObject, NSWindowDelegate, NSTableViewDataSource, N
     private let usesChinese = L10n.isChinese
     var needsLanguageRefresh: Bool { !window.isVisible && usesChinese != L10n.isChinese }
     private var state = DeliveryViewState()
+    private var summary = ReviewSummary(DeliveryReview())
+
+    private struct ReviewSummary {
+        var errors = 0
+        var changes = 0
+        var hasFiles = false
+        let canExport: Bool
+
+        init(_ review: DeliveryReview) {
+            canExport = review.canExport
+            for row in review.rows {
+                if row.error != nil { errors += 1 }
+                if row.change != nil { changes += 1 }
+                if row.item.url != nil { hasFiles = true }
+            }
+        }
+    }
 
     private let window: DeliveryHostWindow
     private let rootView = DeliveryAppearanceView()
@@ -143,6 +160,16 @@ final class DeliveryWindow: NSObject, NSWindowDelegate, NSTableViewDataSource, N
         let previousSuggestion = state.suggestion
         let previousRows = state.review.rows
         let previousIndex = selectedRowIndex
+        // 进入忙碌、更新撤销状态或重新打开时往往沿用同一个值快照。
+        // 只在两个数组都可读时比较存储，不保存地址。内容改动后按新快照重算。
+        let sameRows = previousRows.withUnsafeBufferPointer { old in
+            nextState.review.rows.withUnsafeBufferPointer { new in
+                old.count == new.count && old.baseAddress == new.baseAddress
+            }
+        }
+        if !sameRows || state.review.pageCount != nextState.review.pageCount {
+            summary = ReviewSummary(nextState.review)
+        }
         state = nextState
 
         isUpdatingUI = true
@@ -150,7 +177,7 @@ final class DeliveryWindow: NSObject, NSWindowDelegate, NSTableViewDataSource, N
         updateHeader()
         updateListOrEmpty()
         updateSuggestion()
-        updateTable(from: previousRows, previousIndex: previousIndex)
+        updateTable(from: previousRows, sameRows: sameRows, previousIndex: previousIndex)
         updateSelectedInspector()
         updateExportPanel()
         updateReceiptPanel()
@@ -778,7 +805,7 @@ final class DeliveryWindow: NSObject, NSWindowDelegate, NSTableViewDataSource, N
                 return
             }
         }
-        if let current = selectedItemID, rows.contains(where: { $0.item.id == current }) {
+        if selectedRowIndex != nil {
             return
         }
         if let previousIndex, !rows.isEmpty {
@@ -811,7 +838,7 @@ final class DeliveryWindow: NSObject, NSWindowDelegate, NSTableViewDataSource, N
         guard !isEmpty else { return }
 
         let dark = PrismStyle.isDark(rootView.effectiveAppearance)
-        let errorCount = state.review.rows.filter { $0.error != nil }.count
+        let errorCount = summary.errors
         if errorCount > state.review.missingCount {
             listStatusPill.configure(text: L10n.text("有 %@ 处错误", errorCount),
                                      foreground: PrismStyle.warn(dark: dark),
@@ -820,7 +847,7 @@ final class DeliveryWindow: NSObject, NSWindowDelegate, NSTableViewDataSource, N
             listStatusPill.configure(text: L10n.text("缺 %@ 项", state.review.missingCount),
                                      foreground: PrismStyle.amber(dark: dark),
                                      background: PrismStyle.amber(dark: dark).withAlphaComponent(dark ? 0.20 : 0.12))
-        } else if state.review.canExport {
+        } else if summary.canExport {
             listStatusPill.configure(text: L10n.text("材料齐全"),
                                      foreground: PrismStyle.green(dark: dark),
                                      background: PrismStyle.green(dark: dark).withAlphaComponent(dark ? 0.20 : 0.12))
@@ -849,14 +876,14 @@ final class DeliveryWindow: NSObject, NSWindowDelegate, NSTableViewDataSource, N
         }
     }
 
-    private func updateTable(from previous: [DeliveryRow], previousIndex: Int?) {
+    private func updateTable(from previous: [DeliveryRow], sameRows: Bool, previousIndex: Int?) {
         let rows = state.review.rows
         NSAnimationContext.runAnimationGroup { context in
             context.duration = 0
             if previous.isEmpty || rows.isEmpty {
                 if previous.count != rows.count { tableView.reloadData() }
             } else {
-                if !rows.elementsEqual(previous, by: { $0.item.id == $1.item.id }) {
+                if !sameRows && !rows.elementsEqual(previous, by: { $0.item.id == $1.item.id }) {
                     updateRowOrder(from: previous.map(\.item.id), to: rows.map(\.item.id))
                 }
                 refreshVisibleRows(previous: previous)
@@ -946,7 +973,6 @@ final class DeliveryWindow: NSObject, NSWindowDelegate, NSTableViewDataSource, N
         requiredCheckbox.state = row.item.required ? .on : .off
         includeCheckbox.state = row.item.included ? .on : .off
         replaceButton.title = row.item.url == nil ? L10n.text("选择文件…") : L10n.text("换件…")
-        replaceButton.updateAppearance()
     }
 
     private static func pagesText(_ count: Int) -> String {
@@ -1020,7 +1046,7 @@ final class DeliveryWindow: NSObject, NSWindowDelegate, NSTableViewDataSource, N
             receiptMetaLabel.stringValue = "\(Self.pagesText(receipt.pageCount)) · \(size) · \(mode)"
 
             let removed = state.review.removedItems
-            let diffCount = state.review.rows.filter { $0.change != nil }.count + removed.count
+            let diffCount = summary.changes + removed.count
             receiptDiffLabel.isHidden = diffCount == 0
             if diffCount > 0 {
                 receiptDiffLabel.stringValue = L10n.text("当前有 %@ 项换版变动", diffCount)
@@ -1049,8 +1075,6 @@ final class DeliveryWindow: NSObject, NSWindowDelegate, NSTableViewDataSource, N
     private func applyBusyAndEnabledStates() {
         let busy = state.busy
         let hasRows = !state.review.rows.isEmpty
-        let idx = selectedRowIndex
-        let row = selectedRow
 
         addFilesButton.isEnabled = !busy
         addReqButton.isEnabled = !busy
@@ -1058,12 +1082,32 @@ final class DeliveryWindow: NSObject, NSWindowDelegate, NSTableViewDataSource, N
         splitButton.isEnabled = !busy && hasRows
         let canClear = !busy && (hasRows || state.receipt != nil)
         moreButton.isEnabled = canClear
-        resetFilesMenuItem.isEnabled = !busy && state.review.rows.contains(where: { $0.item.url != nil })
+        resetFilesMenuItem.isEnabled = !busy && summary.hasFiles
         clearMenuItem.isEnabled = canClear
 
         emptyAddFilesButton.isEnabled = !busy
         emptyAddReqButton.isEnabled = !busy
 
+        fileNameField.isEnabled = !busy
+        limitField.isEnabled = !busy
+        compressCheckbox.isEnabled = !busy
+        exportButton.isEnabled = !busy && summary.canExport
+        revealReceiptButton.isEnabled = state.receipt != nil
+        undoButton.isEnabled = !busy && state.canUndo
+
+        refreshButtons([
+            addFilesButton, addReqButton, checkButton, splitButton, moreButton,
+            emptyAddFilesButton, emptyAddReqButton,
+            exportButton, cancelExportButton, revealReceiptButton, undoButton,
+        ])
+        applyInspectorEnabledStates()
+    }
+
+    // 切换选区只影响当前材料的操作，不需要重新核对整张清单的导出条件。
+    private func applyInspectorEnabledStates() {
+        let busy = state.busy
+        let idx = selectedRowIndex
+        let row = idx.map { state.review.rows[$0] }
         labelField.isEnabled = !busy && row != nil
         requiredCheckbox.isEnabled = !busy && row != nil
         includeCheckbox.isEnabled = !busy && row != nil
@@ -1075,13 +1119,6 @@ final class DeliveryWindow: NSObject, NSWindowDelegate, NSTableViewDataSource, N
         revealItemButton.isEnabled = row?.item.url != nil
         removeButton.isEnabled = !busy && row != nil
 
-        fileNameField.isEnabled = !busy
-        limitField.isEnabled = !busy
-        compressCheckbox.isEnabled = !busy
-        exportButton.isEnabled = !busy && state.review.canExport
-        revealReceiptButton.isEnabled = state.receipt != nil
-        undoButton.isEnabled = !busy && state.canUndo
-
         let dark = PrismStyle.isDark(rootView.effectiveAppearance)
         for iconBtn in [moveUpButton, moveDownButton] {
             iconBtn.contentTintColor = iconBtn.isEnabled ? PrismStyle.ink(dark: dark) : PrismStyle.off(dark: dark).withAlphaComponent(0.45)
@@ -1089,12 +1126,11 @@ final class DeliveryWindow: NSObject, NSWindowDelegate, NSTableViewDataSource, N
             iconBtn.layer?.borderColor = PrismStyle.line(dark: dark).cgColor
         }
 
-        for button in [
-            addFilesButton, addReqButton, checkButton, splitButton, moreButton,
-            emptyAddFilesButton, emptyAddReqButton,
-            replaceButton, revealItemButton, removeButton,
-            exportButton, cancelExportButton, revealReceiptButton, undoButton,
-        ] {
+        refreshButtons([replaceButton, revealItemButton, removeButton])
+    }
+
+    private func refreshButtons(_ buttons: [PrismButton]) {
+        for button in buttons {
             button.alphaValue = button.isEnabled ? 1.0 : 0.55
             button.updateAppearance()
         }
@@ -1146,7 +1182,11 @@ final class DeliveryWindow: NSObject, NSWindowDelegate, NSTableViewDataSource, N
 
     private var selectedRowIndex: Int? {
         guard let id = selectedItemID else { return nil }
-        return state.review.rows.firstIndex(where: { $0.item.id == id })
+        let rows = state.review.rows
+        let index = tableView.selectedRow
+        // 换序、插入或删除后表格可能仍指向旧位置，始终用材料 ID 校验。
+        if rows.indices.contains(index), rows[index].item.id == id { return index }
+        return rows.firstIndex(where: { $0.item.id == id })
     }
 
     private var selectedRow: DeliveryRow? {
@@ -1283,7 +1323,7 @@ final class DeliveryWindow: NSObject, NSWindowDelegate, NSTableViewDataSource, N
         selectedItemID = nextID
         commitField(labelField)
         updateSelectedInspector()
-        applyBusyAndEnabledStates()
+        applyInspectorEnabledStates()
     }
 
     // MARK: - 从外部拖入文件

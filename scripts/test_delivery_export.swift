@@ -256,6 +256,8 @@ extension TestCore {
         try check(!twins.compressed && twins.pageCount == 2, "相同图像只存一份，不提前放弃原画质")
 
         let corners = try makeDeliveryCorners()
+        var directions: [URL] = []
+        var expected: [(CGSize, [UInt8])] = []
         for orientation in 1...8 {
             let url = folder.appendingPathComponent("方向\(orientation).jpg")
             try writeImage(corners, to: url, type: .jpeg, quality: 0.9, orientation: orientation)
@@ -268,10 +270,20 @@ extension TestCore {
             let result = try export([url], limit: nil)
             let page = try unwrap(CGPDFDocument(result.output.url as CFURL)?.page(at: 1), "方向页")
             try checkEqual(page.getBoxRect(.mediaBox).size, size, "方向 \(orientation) 的纸张")
-            try checkEqual(try deliveryCorners(size) { $0.drawPDFPage(page) },
-                           try deliveryCorners(size) { $0.draw(upright, in: CGRect(origin: .zero, size: size)) },
-                           "方向 \(orientation) 与系统一致")
+            let colors = try deliveryCorners(size) { $0.draw(upright, in: CGRect(origin: .zero, size: size)) }
+            try checkEqual(try deliveryCorners(size) { $0.drawPDFPage(page) }, colors, "方向 \(orientation) 与系统一致")
             try check(result.bytes < fileSize(url) + 20_000, "方向 \(orientation) 不展开成无损像素")
+            directions.append(url)
+            expected.append((size, colors))
+        }
+        // 清理方向标记后这些照片的 JPEG 相同，但每一页的纸张与坐标变换仍应独立。
+        let series = try export(directions, limit: nil)
+        let document = try unwrap(CGPDFDocument(series.output.url as CFURL), "连续照片")
+        try checkEqual(document.numberOfPages, expected.count)
+        for (index, entry) in expected.enumerated() {
+            let page = try unwrap(document.page(at: index + 1), "连续照片页")
+            try checkEqual(page.getBoxRect(.mediaBox).size, entry.0, "每页独立纸张")
+            try checkEqual(try deliveryCorners(entry.0) { $0.drawPDFPage(page) }, entry.1, "每页独立方向")
         }
 
         let heic = folder.appendingPathComponent("照片.heic")
@@ -367,6 +379,16 @@ extension TestCore {
         try makePDF(document, pageWidths: [120, 130])
         let inputs = try [deliveryInput(document, pages: 2), deliveryInput(image)]
         func entries() throws -> [String] { try FileManager.default.contentsOfDirectory(atPath: target.path) }
+
+        let photo = folder.appendingPathComponent("照片.jpg")
+        try writeImage(makeDeliveryCorners(), to: photo, type: .jpeg)
+        var cancelPhotos = false
+        _ = try deliveryFailure {
+            try DeliveryExporter.export([deliveryInput(photo), deliveryInput(image)], to: destination,
+                                        parentIdentity: parent, maxBytes: nil, compress: false,
+                                        isCancelled: { cancelPhotos }) { if $0 > 0 { cancelPhotos = true } }
+        }
+        try check(cancelPhotos && (try entries()).isEmpty, "照片写到一半取消，清理暂存文件")
 
         // 数出整个过程的检查次数，再依次停在每一处
         var total = 0

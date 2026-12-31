@@ -58,6 +58,7 @@ struct SplitDeliveryState {
     let reviewID = UUID()
     var draft = SplitDeliveryDraft(items: [])
     var parts: [DeliveryAudience: PartReview] = [:]
+    var privacyCheck = SplitPrivacy()
     var busy = false
     var checking = false
     var progress: Double?

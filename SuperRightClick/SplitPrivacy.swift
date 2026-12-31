@@ -4,21 +4,28 @@ import UniformTypeIdentifiers
 
 /// 发出前提醒材料里可能带有的位置、作者、批注等信息。只读原件，在后台调用；提示只说类别，不显示具体内容。
 struct SplitPrivacy {
-    // 两版使用相同材料、相同方式时共用本轮检查。重新检查时重新读取。
-    private var checked: [UUID: (url: URL, version: FileIdentity.Version, included: Bool, notes: [String])] = [:]
+    // 同一材料可以在一版合并、另一版作为附件，两个结果各自按文件版本核对。
+    private struct Key: Hashable {
+        let id: UUID
+        let included: Bool
+    }
+    private let chinese = L10n.isChinese
+    private var checked: [Key: (url: URL, version: FileIdentity.Version, notes: [String])] = [:]
 
     /// 只返回有提示的材料。included 为 true 时按合并后仍会留下的内容提示，为 false 时按原样带出的整个文件提示。
     mutating func inspect(_ items: [DeliveryItem]) -> [UUID: [String]] {
+        if chinese != L10n.isChinese { self = SplitPrivacy() }
         var result: [UUID: [String]] = [:]
         for item in items {
             guard let url = item.url else { continue }
+            let key = Key(id: item.id, included: item.included)
             let notes: [String]
-            if let prior = checked[item.id], prior.url == url, prior.included == item.included,
+            if let prior = checked[key], prior.url == url,
                item.version?.unchangedContent(comparedTo: prior.version) == true {
                 notes = prior.notes
             } else {
                 notes = autoreleasepool { item.included ? Self.mergedNotes(url) : Self.separateNotes(url) }
-                if let version = item.version { checked[item.id] = (url, version, item.included, notes) }
+                if let version = item.version { checked[key] = (url, version, notes) }
             }
             if !notes.isEmpty { result[item.id] = notes }
         }

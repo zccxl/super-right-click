@@ -82,9 +82,9 @@ enum SplitReview {
         }
     }
 
-    static func inspect(_ draft: SplitDeliveryDraft, previous: [DeliveryAudience: PartBaseline]) -> SplitDeliveryState {
-        var state = SplitDeliveryState(draft: draft)
-        var privacyCheck = SplitPrivacy()
+    static func inspect(_ draft: SplitDeliveryDraft, previous: [DeliveryAudience: PartBaseline],
+                        reusing privacyCheck: SplitPrivacy = SplitPrivacy()) -> SplitDeliveryState {
+        var state = SplitDeliveryState(draft: draft, privacyCheck: privacyCheck)
         let items = Dictionary(uniqueKeysWithValues: draft.items.map { ($0.id, $0) })
         var restricted = Set<Source>()
         for item in draft.items where draft.restricted.contains(item.id) {
@@ -124,7 +124,7 @@ enum SplitReview {
             if review.pageCount == 0 {
                 result.materialIssues.append(L10n.text("每个启用的版本至少需要一页合并材料"))
             }
-            let privacy = privacyCheck.inspect(review.rows.compactMap { row in
+            let privacy = state.privacyCheck.inspect(review.rows.compactMap { row in
                 guard row.error == nil, row.item.version?.identity.type == S_IFREG else { return nil }
                 return row.item
             })

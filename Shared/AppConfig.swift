@@ -441,6 +441,7 @@ struct AppConfig: Codable, Equatable {
 final class DecodeLosses {
     static let key = CodingUserInfoKey(rawValue: "decodeLosses")!
     var count = 0
+    var usedDefaults = false
 }
 
 private struct Lossy<Element: Decodable>: Decodable {
@@ -558,6 +559,12 @@ extension AppConfig {
     var finderConfig: AppConfig {
         var copy = self
         copy.language = language.resolved
+        // 菜单只把模板 ID 发回主程序。正文和源文件路径不进入扩展及其偏好设置。
+        for index in copy.templates.indices
+        where copy.templates[index].initialContent != nil || copy.templates[index].customPath != nil {
+            copy.templates[index].initialContent = nil
+            copy.templates[index].customPath = nil
+        }
         return copy
     }
 
@@ -574,7 +581,10 @@ extension AppConfig {
         let losses = decoder.userInfo[DecodeLosses.key] as? DecodeLosses
 
         func list<T: Decodable>(_ key: CodingKeys, or fallback: () -> [T]) -> [T] {
-            guard c.contains(key) else { return fallback() }
+            guard c.contains(key) else {
+                losses?.usedDefaults = true
+                return fallback()
+            }
             guard let items = try? c.decode([Lossy<T>].self, forKey: key) else {
                 losses?.count += 1
                 return fallback()

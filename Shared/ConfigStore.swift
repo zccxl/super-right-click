@@ -8,19 +8,37 @@ enum ConfigStore {
     /// 配置出过问题、已经自动处理时，用一句话告诉用户
     static var onTrouble: ((String) -> Void)?
 
-    static var dirURL: URL {
-        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("SuperRightClick", isDirectory: true)
-    }
-    static var configURL: URL { dirURL.appendingPathComponent("config.json") }
+    static let dirURL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("SuperRightClick", isDirectory: true)
+    static let configURL = dirURL.appendingPathComponent("config.json")
     /// 上一次成功保存的内容
     static var backupURL: URL { dirURL.appendingPathComponent("config.backup.json") }
     static var cutboardURL: URL { dirURL.appendingPathComponent("cutboard.json") }
 
     /// 右键请求来自多个线程；修复配置时不能两边同时动手
     private static let lock = NSLock()
+    // 主程序和设置框架各有一份静态状态。只复用字节完全相同的配置，避免漏掉等长修改。
+    private struct CachedRead {
+        let data: Data
+        let config: AppConfig
+        let revision = UUID()
+        // 旧文件没有 Winc 时，默认开关随安装状态变化。
+        let detectedWinc: Bool?
+
+        func matches(_ bytes: Data) -> Bool {
+            guard data == bytes else { return false }
+            guard let detectedWinc else { return true }
+            return detectedWinc == OpenInApp.isInstalled(bundleID: wincBundleID)
+        }
+    }
+    private static var lastRead: CachedRead?
 
     static func load() -> AppConfig {
+        snapshot().config
+    }
+
+    /// 版本只在本次进程内有效。老扩展、主程序重启和读盘失败都会触发全量同步。
+    static func snapshot() -> (config: AppConfig, revision: UUID?) {
         lock.lock()
         defer { lock.unlock() }
 
@@ -30,19 +48,24 @@ enum ConfigStore {
         } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
             let fresh = makeDefault()
             _ = try? write(fresh)
-            return fresh
+            return (fresh, nil)
         } catch {
             // 只是暂时读不到（权限、磁盘忙），先用备份顶着，不要写回去
             AppLog.write(L10n.text("读取设置失败"), error: error)
-            return backup() ?? makeDefault()
+            return (backup() ?? makeDefault(), nil)
         }
 
-        if let (config, losses) = decode(data) {
-            if losses > 0, let kept = keepDamaged(data) {
+        if let lastRead, lastRead.matches(data) { return (lastRead.config, lastRead.revision) }
+        lastRead = nil
+        if let (config, losses, detectedWinc) = decode(data) {
+            if losses.count > 0, let kept = keepDamaged(data) {
                 _ = try? write(config)
-                report(L10n.text("设置文件里有 %@ 项读不懂，已经跳过。原文件留在 %@", losses, kept.lastPathComponent))
+                report(L10n.text("设置文件里有 %@ 项读不懂，已经跳过。原文件留在 %@", losses.count, kept.lastPathComponent))
+            } else if losses.count == 0, !losses.usedDefaults, data.count <= 256 * 1024 {
+                // 缺少列表的旧配置要重新探测系统目录及应用。大模板不常驻。
+                lastRead = CachedRead(data: data, config: config, detectedWinc: detectedWinc)
             }
-            return config
+            return (config, lastRead?.revision)
         }
 
         let kept = keepDamaged(data)
@@ -53,7 +76,7 @@ enum ConfigStore {
             _ = try? write(config)
             report(L10n.text("设置文件损坏，已换回%@。原文件留在 %@", restored == nil ? L10n.text("默认设置") : L10n.text("上次保存的设置"), kept.lastPathComponent))
         }
-        return config
+        return (config, nil)
     }
 
     @discardableResult
@@ -79,12 +102,13 @@ enum ConfigStore {
         }
     }
 
-    private static func decode(_ data: Data) -> (config: AppConfig, losses: Int)? {
+    private static func decode(_ data: Data) -> (config: AppConfig, losses: DecodeLosses, detectedWinc: Bool?)? {
         let losses = DecodeLosses()
         let decoder = JSONDecoder()
         decoder.userInfo[DecodeLosses.key] = losses
-        guard let config = try? decoder.decode(AppConfig.self, from: data) else { return nil }
-        return (config, losses.count)
+        guard var config = try? decoder.decode(AppConfig.self, from: data) else { return nil }
+        let detectedWinc = addWincIfMissing(to: &config.openInApps)
+        return (config, losses, detectedWinc)
     }
 
     private static func backup() -> AppConfig? {
@@ -189,10 +213,24 @@ enum ConfigStore {
             ("vscode", "VS Code", "chevron.left.forwardslash.chevron.right", "com.microsoft.VSCode", "editor"),
             ("cursor", "Cursor", "chevron.left.forwardslash.chevron.right", "com.todesktop.230313mzl4w4u92", "editor"),
         ]
-        return presets.map {
+        var apps = presets.map {
             OpenInApp(id: $0.id, name: $0.name, symbol: $0.symbol, bundleID: $0.bundleID,
                       category: $0.category, isEnabled: OpenInApp.isInstalled(bundleID: $0.bundleID))
         }
+        addWincIfMissing(to: &apps)
+        return apps
+    }
+
+    private static let wincBundleID = "com.deeix.winc"
+
+    /// 旧配置保存的是完整列表。只补缺少的 Winc，保留已有条目的名称、顺序和开关。
+    @discardableResult
+    private static func addWincIfMissing(to apps: inout [OpenInApp]) -> Bool? {
+        guard !apps.contains(where: { $0.id == "winc" || $0.bundleID == wincBundleID }) else { return nil }
+        let installed = OpenInApp.isInstalled(bundleID: wincBundleID)
+        apps.append(OpenInApp(id: "winc", name: "Winc", symbol: "chevron.left.forwardslash.chevron.right",
+                              bundleID: wincBundleID, category: "editor", isEnabled: installed))
+        return installed
     }
 
     static let folderDefaults = [("桌面", "Desktop"), ("下载", "Downloads"), ("文稿", "Documents")]

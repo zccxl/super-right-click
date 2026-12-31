@@ -15,13 +15,14 @@ settings:
     DEVELOPMENT_TEAM: ""
     ENABLE_HARDENED_RUNTIME: NO
     CURRENT_PROJECT_VERSION: 1
-    MARKETING_VERSION: 3.4.1
+    MARKETING_VERSION: 3.4.2
   configs:
     release:
-      # 调试映射中的本机构建目录只留在 dSYM 内，保留设置框架的动态加载入口。
+      # 去掉未使用的代码和本地符号，保留设置框架供 dlsym 加载的入口。
+      DEAD_CODE_STRIPPING: YES
       DEPLOYMENT_POSTPROCESSING: YES
       STRIP_INSTALLED_PRODUCT: YES
-      STRIP_STYLE: debugging
+      STRIP_STYLE: non-global
       # 发布版不带「允许调试」标记（get-task-allow）。带着它，别的程序就能附加到超右上，
       # 借用它的完整磁盘访问权限，本地端口的身份验证也形同虚设
       CODE_SIGN_INJECT_BASE_ENTITLEMENTS: NO
@@ -89,6 +90,9 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.zxl.superrightclick.FinderExtension
         PRODUCT_NAME: FinderExtension
         CODE_SIGN_ENTITLEMENTS: FinderExtension/FinderExtension.entitlements
+      configs:
+        release:
+          SWIFT_OPTIMIZATION_LEVEL: "-Osize"
 
   SettingsUI:
     type: framework
@@ -96,6 +100,8 @@ targets:
     sources:
       - path: SettingsUI
       - path: Shared
+        # L10n 从主程序的 Bundle.main 读取译文。
+        excludes: ["en.lproj"]
     info:
       path: SettingsUI/Info.plist
       properties:
@@ -106,6 +112,9 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.zxl.superrightclick.SettingsUI
         PRODUCT_NAME: SettingsUI
+      configs:
+        release:
+          SWIFT_OPTIMIZATION_LEVEL: "-Osize"
 
 schemes:
   SuperRightClick:

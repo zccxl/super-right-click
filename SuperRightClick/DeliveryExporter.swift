@@ -20,7 +20,7 @@ enum DeliveryExporter {
     private struct PageCheck {
         /// 核验时要绘制的页。文档会留着绘制时读入的图像，所以文件里的页用到时再打开，画完就放掉。
         enum Picture {
-            case page(CGPDFPage)
+            case photo(URL, Compression?)
             case file(URL, index: Int)
         }
 
@@ -41,6 +41,15 @@ enum DeliveryExporter {
             digest = text.isEmpty ? PageImages.digest(source) : nil
         }
 
+        init(photo: URL, compression: Compression?, paper: CGSize, jpeg: Data) {
+            size = paper
+            rotation = 0
+            text = ""
+            isPhoto = true
+            picture = .photo(photo, compression)
+            digest = [SHA256.hash(data: jpeg)]
+        }
+
         /// 照片只用在这一页时，指纹足以认定。原 PDF 的页可能还有线条和批注，多页也可能共用底图，仍要比对图样。
         func isSettled(_ uses: [Set<SHA256.Digest>: Int]) -> Bool {
             isPhoto && digest.map { uses[$0] == 1 } == true
@@ -59,15 +68,26 @@ enum DeliveryExporter {
                 else if uses[found] != nil { return false }
             }
             guard let copy else { return true }
-            guard let before = autoreleasepool(invoking: { sample(picture) }),
-                  let after = autoreleasepool(invoking: { sample(copy) }) else { return false }
+            // 两个任务分别打开原件和成品，各写一个结果。两次绘制都结束后再检查下一页。
+            var before: [UInt8]?, after: [UInt8]?
+            DispatchQueue.concurrentPerform(iterations: 2) { index in
+                if index == 0 {
+                    before = autoreleasepool { sample(picture) }
+                } else {
+                    after = autoreleasepool { sample(copy) }
+                }
+            }
+            guard let before, let after else { return false }
             let difference = zip(before, after).reduce(0) { $0 + abs(Int($1.0) - Int($1.1)) }
             return difference <= before.count * 4
         }
 
         private func sample(_ picture: Picture) -> [UInt8]? {
             switch picture {
-            case .page(let page): return sample(page)
+            case .photo(let url, let compression):
+                guard let photo = try? DeliveryExporter.imagePage(url, compression: compression),
+                      let page = photo.page()?.pageRef else { return nil }
+                return sample(page)
             case .file(let url, let index):
                 guard let document = CGPDFDocument(url as CFURL), let page = document.page(at: index + 1) else { return nil }
                 return withExtendedLifetime(document) { sample(page) }
@@ -173,6 +193,7 @@ enum DeliveryExporter {
                          Compression(quality: 0.55, longestSide: 1500)]
         }
         let folder = destination.deletingLastPathComponent()
+        let photosOnly = inputs.allSatisfy { MediaFileClassifier.isImage($0.url) }
         let pageTotal = max(1, inputs.reduce(0) { $0 + $1.pages })
         // PDF 页每一档都相同，只读一次特征。
         var documentChecks: [Int: [PageCheck]] = [:]
@@ -182,8 +203,17 @@ enum DeliveryExporter {
             func report(_ fraction: Double) {
                 progress((Double(index) + fraction) / Double(attempts.count))
             }
-            let result: DeliveryExport? = try autoreleasepool {
-                var output = PDFDocument()
+            func writePages(to temporary: URL) throws -> [PageCheck]? {
+                let output = PDFDocument()
+                var photos: CGContext?
+                if photosOnly {
+                    try checkDestination(destination, parent: parentIdentity)
+                    guard let context = CGContext(temporary as CFURL, mediaBox: nil, nil) else {
+                        throw Problem(reason: L10n.text("没能写入合并后的 PDF"))
+                    }
+                    photos = context
+                }
+                defer { photos?.closePDF() }
                 var checks: [PageCheck] = []
                 var imageBytes: Int64 = 0
                 var counted: Set<Set<SHA256.Digest>> = []
@@ -199,7 +229,7 @@ enum DeliveryExporter {
                             documentChecks[offset] = known
                             checks += known
                         } else {
-                            let page = try appendImage(input, to: output, compression: compression)
+                            let page = try appendImage(input, to: output, photos: photos, compression: compression)
                             checks.append(page.check)
                             // 内容相同的图像在成品里只存一份
                             if let digest = page.check.digest, counted.insert(digest).inserted { imageBytes += page.bytes }
@@ -210,14 +240,17 @@ enum DeliveryExporter {
                     if imageBytes > limit, index < attempts.count - 1 { return nil }
                 }
                 try checkDestination(destination, parent: parentIdentity)
+                try checkCancelled()
+                if photos == nil, !output.write(to: temporary) {
+                    throw Problem(reason: L10n.text("没能写入合并后的 PDF"))
+                }
+                return checks
+            }
+            let result: DeliveryExport? = try autoreleasepool {
                 do {
                     return try FileOps.staged(in: folder) { temporary in
-                        try checkCancelled()
-                        guard autoreleasepool(invoking: { output.write(to: temporary) }) else {
-                            throw Problem(reason: L10n.text("没能写入合并后的 PDF"))
-                        }
-                        // 写出时读入的图像会留在文档里，扫描件可达上百 MB。核验只看成品，先放掉。
-                        output = PDFDocument()
+                        // 写出时读入的图像会留在文档里，核验前释放。
+                        guard let checks = try autoreleasepool(invoking: { try writePages(to: temporary) }) else { return nil }
                         try checkCancelled()
                         report(0.75)
                         let snapshot = try FileSnapshot(temporary, expected: nil)
@@ -349,24 +382,36 @@ enum DeliveryExporter {
 
     // MARK: - 图片页
 
-    private static func appendImage(_ input: DeliveryInput, to output: PDFDocument,
+    private static func appendImage(_ input: DeliveryInput, to output: PDFDocument, photos: CGContext?,
                                     compression: Compression?) throws -> (check: PageCheck, bytes: Int64) {
         let url = input.url
         try checkOriginal(url)
         guard MediaFileClassifier.isImage(url), input.pages == 1 else {
             throw Problem(reason: L10n.text("「%@」需要是 PDF 或单张静态图片", url.lastPathComponent))
         }
-        let (page, bytes) = try imagePage(url, compression: compression)
-        guard let source = page.pageRef else {
+        let image = try imagePage(url, compression: compression)
+        // 纯照片交付直接写到暂存 PDF，不让中间的单页文档和 JPEG 随页数累积。
+        if let photos, let jpeg = image.jpeg {
+            image.draw(in: photos)
+            return (PageCheck(photo: url, compression: compression, paper: image.paper, jpeg: jpeg), Int64(jpeg.count))
+        }
+        guard let page = image.page(), let source = page.pageRef else {
             throw Problem(reason: L10n.text("「%@」解码失败", url.lastPathComponent))
         }
-        let check = PageCheck(page, source: source, picture: .page(source), isPhoto: true)
-        output.insert(page, at: output.pageCount)
-        return (check, bytes)
+        let check = PageCheck(page, source: source, picture: .photo(url, compression), isPhoto: true)
+        if let photos {
+            // 无损图片需要先从单页 PDF 提取指纹，复用该页以免再次解码原图。
+            var box = CGRect(origin: .zero, size: image.paper)
+            photos.beginPage(mediaBox: &box)
+            photos.drawPDFPage(source)
+            photos.endPage()
+        } else {
+            output.insert(page, at: output.pageCount)
+        }
+        return (check, Int64(image.jpeg?.count ?? 0))
     }
 
-    /// 返回的 bytes 是一定会写进成品的 JPEG 字节数，无损图像写出前不知道体积，记为 0。
-    private static func imagePage(_ url: URL, compression: Compression?) throws -> (page: PDFPage, bytes: Int64) {
+    private static func imagePage(_ url: URL, compression: Compression?) throws -> Photo {
         let failed = Problem(reason: L10n.text("「%@」解码失败", url.lastPathComponent))
         let options = [kCGImageSourceShouldCache: false] as CFDictionary
         guard let data = try? Data(contentsOf: url),
@@ -394,24 +439,21 @@ enum DeliveryExporter {
             // 缩小像素数时仍保持原有纸张尺寸。每页只留编码后的字节，不把整张位图留到写盘。
             guard let image = CGImageSourceCreateThumbnailAtIndex(source, index, thumbnailOptions as CFDictionary),
                   let jpeg = encodedJPEG(image, quality: compression.quality),
-                  let page = page(jpeg.image, orientation: 1, paper: paper) else { throw failed }
-            return (page, jpeg.bytes)
+                  let encoded = jpegImage(jpeg) else { throw failed }
+            return Photo(image: encoded, orientation: 1, paper: paper, jpeg: jpeg)
         }
         // JPEG 原样嵌入，只去掉附带信息，方向由页面坐标表示。
         if type == .jpeg, let clean = strippedJPEG(data), let image = jpegImage(clean),
-           image.width == width, image.height == height,
-           let page = page(image, orientation: orientation, paper: paper) {
-            return (page, Int64(clean.count))
+           image.width == width, image.height == height {
+            return Photo(image: image, orientation: orientation, paper: paper, jpeg: clean)
         }
         guard let image = CGImageSourceCreateImageAtIndex(source, index, options) else { throw failed }
         // PDF 不能直接放 HEIC、AVIF 等有损格式，展开成无损像素会膨胀许多倍，改存高质量 JPEG。
         if type == .jpeg || isLossy(type, data) {
-            guard let jpeg = encodedJPEG(image, quality: 0.92),
-                  let page = page(jpeg.image, orientation: orientation, paper: paper) else { throw failed }
-            return (page, jpeg.bytes)
+            guard let jpeg = encodedJPEG(image, quality: 0.92), let encoded = jpegImage(jpeg) else { throw failed }
+            return Photo(image: encoded, orientation: orientation, paper: paper, jpeg: jpeg)
         }
-        guard let page = page(image, orientation: orientation, paper: paper) else { throw failed }
-        return (page, 0)
+        return Photo(image: image, orientation: orientation, paper: paper, jpeg: nil)
     }
 
     private static func isLossy(_ type: UTType, _ data: Data) -> Bool {
@@ -420,23 +462,28 @@ enum DeliveryExporter {
     }
 
     /// JPEG 无透明通道，先铺白底。不带入原件的附带信息。
-    private static func encodedJPEG(_ image: CGImage, quality: Double) -> (image: CGImage, bytes: Int64)? {
+    private static func encodedJPEG(_ image: CGImage, quality: Double) -> Data? {
         autoreleasepool {
-            let space = image.colorSpace.flatMap { $0.model == .rgb && $0.supportsOutput ? $0 : nil } ?? CGColorSpaceCreateDeviceRGB()
-            let pixels = CGRect(x: 0, y: 0, width: image.width, height: image.height)
-            guard let bitmap = CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8,
-                                         bytesPerRow: 0, space: space,
-                                         bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
-            bitmap.setFillColor(gray: 1, alpha: 1)
-            bitmap.fill(pixels)
-            bitmap.draw(image, in: pixels)
             let data = NSMutableData()
-            guard let opaque = bitmap.makeImage(),
-                  let writer = CGImageDestinationCreateWithData(data, UTType.jpeg.identifier as CFString, 1, nil) else { return nil }
+            guard let writer = CGImageDestinationCreateWithData(data, UTType.jpeg.identifier as CFString, 1, nil),
+                  let opaque = opaqueRGB(image) else { return nil }
             CGImageDestinationAddImage(writer, opaque, [kCGImageDestinationLossyCompressionQuality: quality] as CFDictionary)
-            guard CGImageDestinationFinalize(writer), let result = jpegImage(data as Data) else { return nil }
-            return (result, Int64(data.length))
+            return CGImageDestinationFinalize(writer) ? data as Data : nil
         }
+    }
+
+    private static func opaqueRGB(_ image: CGImage) -> CGImage? {
+        if image.bitsPerComponent == 8, image.colorSpace?.model == .rgb,
+           image.colorSpace?.supportsOutput == true, !MediaOps.hasAlpha(image) { return image }
+        let space = image.colorSpace.flatMap { $0.model == .rgb && $0.supportsOutput ? $0 : nil } ?? CGColorSpaceCreateDeviceRGB()
+        let pixels = CGRect(x: 0, y: 0, width: image.width, height: image.height)
+        guard let bitmap = CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8,
+                                     bytesPerRow: 0, space: space,
+                                     bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
+        bitmap.setFillColor(gray: 1, alpha: 1)
+        bitmap.fill(pixels)
+        bitmap.draw(image, in: pixels)
+        return bitmap.makeImage()
     }
 
     private static func jpegImage(_ data: Data) -> CGImage? {
@@ -445,30 +492,42 @@ enum DeliveryExporter {
     }
 
     /// Quartz 会把 JPEG 来源的图像原样写入，转向只改坐标，不重新编码。
-    private static func page(_ image: CGImage, orientation: Int, paper: CGSize) -> PDFPage? {
-        var box = CGRect(origin: .zero, size: paper)
-        let data = NSMutableData()
-        guard let consumer = CGDataConsumer(data: data), let context = CGContext(consumer: consumer, mediaBox: &box, nil) else { return nil }
-        context.beginPDFPage(nil)
-        context.setFillColor(gray: 1, alpha: 1)
-        context.fill(box)
-        let (w, h) = (paper.width, paper.height)
-        let turn: CGAffineTransform = switch orientation {
-        case 2: CGAffineTransform(a: -1, b: 0, c: 0, d: 1, tx: w, ty: 0)
-        case 3: CGAffineTransform(a: -1, b: 0, c: 0, d: -1, tx: w, ty: h)
-        case 4: CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: h)
-        case 5: CGAffineTransform(a: 0, b: -1, c: -1, d: 0, tx: w, ty: h)
-        case 6: CGAffineTransform(a: 0, b: -1, c: 1, d: 0, tx: 0, ty: h)
-        case 7: CGAffineTransform(a: 0, b: 1, c: 1, d: 0, tx: 0, ty: 0)
-        case 8: CGAffineTransform(a: 0, b: 1, c: -1, d: 0, tx: w, ty: 0)
-        default: .identity
+    private struct Photo {
+        let image: CGImage
+        let orientation: Int
+        let paper: CGSize
+        let jpeg: Data?
+
+        func page() -> PDFPage? {
+            let data = NSMutableData()
+            guard let consumer = CGDataConsumer(data: data),
+                  let context = CGContext(consumer: consumer, mediaBox: nil, nil) else { return nil }
+            draw(in: context)
+            context.closePDF()
+            return PDFDocument(data: data as Data)?.page(at: 0)
         }
-        context.concatenate(turn)
-        let swapped = (5...8).contains(orientation)
-        context.draw(image, in: CGRect(x: 0, y: 0, width: swapped ? h : w, height: swapped ? w : h))
-        context.endPDFPage()
-        context.closePDF()
-        return PDFDocument(data: data as Data)?.page(at: 0)
+
+        func draw(in context: CGContext) {
+            var box = CGRect(origin: .zero, size: paper)
+            context.beginPage(mediaBox: &box)
+            context.setFillColor(gray: 1, alpha: 1)
+            context.fill(box)
+            let (w, h) = (paper.width, paper.height)
+            let turn: CGAffineTransform = switch orientation {
+            case 2: CGAffineTransform(a: -1, b: 0, c: 0, d: 1, tx: w, ty: 0)
+            case 3: CGAffineTransform(a: -1, b: 0, c: 0, d: -1, tx: w, ty: h)
+            case 4: CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: h)
+            case 5: CGAffineTransform(a: 0, b: -1, c: -1, d: 0, tx: w, ty: h)
+            case 6: CGAffineTransform(a: 0, b: -1, c: 1, d: 0, tx: 0, ty: h)
+            case 7: CGAffineTransform(a: 0, b: 1, c: 1, d: 0, tx: 0, ty: 0)
+            case 8: CGAffineTransform(a: 0, b: 1, c: -1, d: 0, tx: w, ty: 0)
+            default: .identity
+            }
+            context.concatenate(turn)
+            let swapped = (5...8).contains(orientation)
+            context.draw(image, in: CGRect(x: 0, y: 0, width: swapped ? h : w, height: swapped ? w : h))
+            context.endPage()
+        }
     }
 
     /// 不重新编码，去掉 JPEG 里的拍摄位置、作者、说明、缩略图和附属图像，只留解码和颜色所需的段。

@@ -47,6 +47,7 @@ struct BatchRenameWindowView: View {
     }
 
     @State private var plannedRules: BatchRenameRules?
+    @State private var lastRuleEdit: TimeInterval = 0
     @State private var selection: (files: [FileSelection], sources: BatchRenamePlan.Sources)?
     @State private var selectionError: String?
 
@@ -77,7 +78,11 @@ struct BatchRenameWindowView: View {
     private func updatePreview(for requested: BatchRenameRules) async {
         guard !rulesDisabled, let sources = selection?.sources, plannedRules != requested else { return }
         if plannedRules != nil {
-            try? await Task.sleep(nanoseconds: 100_000_000)
+            // 单次编辑立即预览，连续输入时只计算最后一次修改。
+            let now = ProcessInfo.processInfo.systemUptime
+            let isTyping = now - lastRuleEdit < 0.1
+            lastRuleEdit = now
+            if isTyping { try? await Task.sleep(nanoseconds: 100_000_000) }
         }
         guard !Task.isCancelled else { return }
         let current = session
